@@ -61,13 +61,15 @@ Folders of pictures and videos from your PC, shown beside the project they belon
 - **Projects:** each one keeps its docs, tasks, boards and gallery together, with its status, repo, links and bookmarks.
 - **Linked docs:** a project doc can show a Markdown file from the project's repo, read-only and kept up to date, instead of its own text.
 - **Tasks:** a kanban board and list, with priorities, due dates and labels. Sort by priority, due date, ID or title, and filter by status, priority, due date and label; both are remembered for each project. Each task is a Markdown file.
+- **Roadmap:** milestones for each project, shown on a timeline with a target date and status. A task joins one milestone, and the board can filter by it.
 - **Boards:** Excalidraw canvases, with cards that link back to notes and tasks.
 - **Gallery:** add folders of pictures and videos to a project and browse them as a grid of thumbnails. The viewer zooms, pans, goes full screen and plays videos, and any picture can be copied as an image. The gallery only reads your folders: nothing is copied into the vault or changed on disk.
 - **Git:** commit, pull and push from the sidebar, history and diffs for any note, optional auto-commit, and an optional automatic push to a remote after each one (push only: it never pulls or forces).
 - **Windows 11:** a global quick-capture hotkey that files notes under Ideas, a jump list, a tray icon, notifications, and nudges about overdue work.
+- **Plugins:** add pages, panels and commands to Home and project pages (see [docs/plugins.md](docs/plugins.md)).
 - **Your choice of look:** light and dark themes, an accent colour (per project if you like), fonts and interface scale.
 - **Backups:** optional daily zip snapshots to a folder you choose.
-- **Claude Code (optional):** a local connector lets Claude Code sessions read and update a project's tasks and docs, and you can assign a task to Claude by giving it the `claude` label. It can't delete anything, and every change is logged with undo. Waypoint never calls Claude itself, and every feature works without it.
+- **Claude Code (optional):** a local connector lets Claude Code sessions read and update a project's tasks, milestones and docs, and you can assign a task to Claude by giving it the `claude` label. It can't delete anything, and every change is logged with undo. Waypoint never calls Claude itself, and every feature works without it.
 
 ## Your vault
 
@@ -82,6 +84,7 @@ projects/
     docs/               nested pages
     tasks/              one Markdown file per task
     boards/             .excalidraw canvases
+    milestones/         one note per roadmap milestone
 attachments/            pictures pasted or dropped into notes
 .app/                   icons, ordering and settings
 ```
