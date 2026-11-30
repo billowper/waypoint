@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Suggestion } from './components/Prompt'
-import type { ViewRef } from '@shared/types'
+import type { AppCommand, ViewRef } from '@shared/types'
 import type { GitStatus, NudgeInfo, Project, Milestone, MilestoneFields, Task, TaskFields, TreeNode, TreeOrder, VaultInfo, VaultSettings, VaultStats } from '@shared/types'
 import { baseName, IDEAS_DIR, movedPath, pagesFolder } from '@shared/names'
 import { arrange, findNode } from '@shared/nesting'
@@ -60,6 +60,9 @@ export interface Notice {
   id: number
   text: string
   error?: boolean
+  /** A notification (task change, plugin): a bold first line, and clicking it runs `open` */
+  title?: string
+  open?: AppCommand
 }
 
 /** Ctrl+P note switcher, or the folder chooser for "Move to…" */
@@ -201,7 +204,9 @@ interface State {
   openMenu(menu: MenuState): void
   closeMenu(): void
   /** Show a brief message for a few seconds */
-  showNotice(text: string, error?: boolean): void
+  showNotice(text: string, error?: boolean, extra?: { title?: string; open?: AppCommand }): void
+  /** Jump list, tray, toast clicks, second launches and in-app notifications */
+  runCommand(c: AppCommand): void
   openPicker(picker: PickerState): void
   closePicker(): void
   setSidebarMode(mode: State['sidebarMode']): void
@@ -1095,10 +1100,23 @@ ${(e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )
       set({ menu: null })
       menu?.onClose?.()
     },
-    showNotice(text, error) {
+    showNotice(text, error, extra) {
       const id = ++noticeId
-      set({ notice: { id, text, error } })
-      setTimeout(() => get().notice?.id === id && set({ notice: null }), error ? 8000 : 5000)
+      set({ notice: { id, text, error, ...extra } })
+      setTimeout(() => get().notice?.id === id && set({ notice: null }), error || extra?.title ? 8000 : 5000)
+    },
+    runCommand(c) {
+      const s = get()
+      if ('nudge' in c && c.nudge) s.setNudge(c.nudge)
+      if (c.kind === 'nudge') return
+      if (c.kind === 'notice') s.showNotice(c.body, false, { title: c.title, open: c.open })
+      else if (c.kind === 'new-note') s.newNote('notes') // from the jump list or tray: a plain note
+      else if (c.kind === 'home') s.goHome()
+      else if (c.kind === 'open') s.notes.includes(c.path) && s.openFile(c.path, { newTab: c.newTab, reveal: c.reveal })
+      else if (c.kind === 'open-project') s.openProject(c.slug)
+      else if (c.kind === 'open-board') s.openBoard(c.slug)
+      else if (c.kind === 'open-plugin') s.openPlugin(c.plugin, c.view, c.state)
+      else if (c.kind === 'reveal') s.revealFolder(c.path)
     },
     openPicker: (picker) => set({ picker, menu: null }),
     closePicker: () => set({ picker: null }),

@@ -37,6 +37,7 @@ import {
 } from './desktop'
 import { withDefaults, type Prefs } from '@shared/prefs'
 import { startNudges } from './nudges'
+import { createTaskWatch } from './taskWatch'
 import { backupNow } from './backups'
 import { installedFonts } from './fonts'
 import { IMAGE_EXT, fixRelativeLinks, saveAttachment, serveAttachments } from './attachments'
@@ -67,6 +68,7 @@ import {
   callPlugin,
   ensureLog,
   initPlugins,
+  knownManifest,
   listPlugins,
   noteVaultChanges,
   removeDevPath,
@@ -206,6 +208,7 @@ async function setVault(path: string | undefined) {
   bridge?.close()
   bridge = null
   vault = path ? new Vault(path) : null
+  if (!vault) void taskWatch.prime(null)
   notes = vault ? new NotesIndex(vault) : null
   git = vault ? new VaultGit(vault.root) : null
   pushState = {}
@@ -213,6 +216,7 @@ async function setVault(path: string | undefined) {
   if (vault) {
     notes!.rebuild()
     startWatching(vault)
+    taskWatch.prime(vault).catch((e) => console.error('[task notifications]', e))
     bridge = serveBridge(vault.root, answerConnector)
     await moveCapturesToIdeas(vault).catch((e) => console.error('[ideas]', e)) // tried again next time
   }
@@ -256,6 +260,30 @@ function notify(events: ChangeEvent[]) {
   if (!events.length) return
   broadcast('vault:changed', [events])
   noteVaultChanges(events) // plugins that listen for task changes
+  taskWatch.changed(events) // notifications for tasks made or moved outside the UI
+}
+
+/** A notification: in the corner of the Waypoint window that's in front, otherwise a Windows toast (the installed app
+ * only: Windows drops toasts from apps without a Start-menu entry, e.g. a dev build) */
+function alertUser(title: string, body: string, open?: AppCommand) {
+  const front = BrowserWindow.getFocusedWindow()
+  if (front && appWindows().includes(front)) {
+    front.webContents.send('app:command', { kind: 'notice', title, body, open } satisfies AppCommand)
+  } else toast(title, body, open ? () => runCommand(open) : undefined)
+}
+
+const taskWatch = createTaskWatch({
+  vault: () => vault,
+  enabled: () => prefs().notifications.tasks,
+  pluginName: (id) => knownManifest(id)?.name ?? id,
+  show: alertUser
+})
+
+/** Is this plugin's kind of notification switched on? (Settings, else the manifest's default; unknown kinds show) */
+function pluginNotificationOn(plugin: string, kind: string): boolean {
+  const set = prefs().notifications.plugins[`${plugin}:${kind}`]
+  if (typeof set === 'boolean') return set
+  return knownManifest(plugin)?.notifications.find((n) => n.id === kind)?.default ?? true
 }
 
 function startWatching(v: Vault) {
@@ -429,6 +457,7 @@ async function undoClaudeChange(id: string, asker: BrowserWindow): Promise<boole
     }
     await flushOthers() // open editors save first, then pick up the restored text
     await mkdir(v.abs(posix.dirname(c.path)), { recursive: true })
+    taskWatch.own(c.path) // Bill's undo: not a change to tell him about
     await v.write(c.path, old)
     await requireIndex().update(c.path)
   }
@@ -580,9 +609,11 @@ function registerIpc() {
   ipcMain.handle('tree:saveOrder', (_e, dir: string, names: string[]) => saveTreeOrder(requireVault(), dir, names))
   ipcMain.handle('vault:stats', () => requireVault().stats())
   ipcMain.handle('file:read', (_e, rel: string) => requireVault().read(rel))
-  ipcMain.handle('file:write', (_e, rel: string, content: string) => requireVault().write(rel, content))
+  // The UI's own task writes are marked so they don't notify (taskWatch)
+  ipcMain.handle('file:write', (_e, rel: string, content: string) => (taskWatch.own(rel), requireVault().write(rel, content)))
   ipcMain.handle('file:createNote', async (_e, dir: string, name?: string) => {
     const rel = await requireVault().createNote(dir, name)
+    taskWatch.own(rel)
     await requireIndex().update(rel) // so a [[link]] to it resolves straight away
     return rel
   })
@@ -595,6 +626,7 @@ function registerIpc() {
   ipcMain.handle('file:move', (e, rel: string, destDir: string) => relocate(rel, (v) => v.move(rel, destDir), e.sender))
   ipcMain.handle('file:duplicate', async (_e, rel: string) => {
     const to = await requireVault().duplicate(rel)
+    taskWatch.own(to)
     await requireIndex().rebuild()
     return to
   })
@@ -646,14 +678,16 @@ function registerIpc() {
   ipcMain.handle('tasks:list', (_e, project?: string) => listTasks(requireVault(), project))
   ipcMain.handle('tasks:create', async (_e, project: string, fields: Partial<TaskFields>) => {
     const rel = await createTask(requireVault(), project, fields)
+    taskWatch.own(rel)
     await requireIndex().update(rel)
     return rel
   })
   ipcMain.handle('tasks:update', (_e, rel: string, patch: Partial<TaskFields>) => {
     if (!isTaskPath(rel)) throw new Error('Not a task')
+    taskWatch.own(rel)
     return updateTask(requireVault(), rel, patch)
   })
-  ipcMain.handle('tasks:archive', (_e, rels: string[], on: boolean) => archiveTasks(requireVault(), rels, on))
+  ipcMain.handle('tasks:archive', (_e, rels: string[], on: boolean) => (taskWatch.own(...rels), archiveTasks(requireVault(), rels, on)))
   ipcMain.handle('milestones:list', (_e, project?: string) => listMilestones(requireVault(), project))
   ipcMain.handle('milestones:create', async (_e, project: string, name: string, fields?: Partial<MilestoneFields>) => {
     const rel = await createMilestone(requireVault(), project, name, fields)
@@ -1067,7 +1101,13 @@ if (!gotLock) {
     serveAttachments(() => vault, (abs) => [...linkedRoots].some((root) => isInside(root, abs)))
     serveGalleryMedia(inGallery)
     servePlugins()
-    initPlugins({ vault: () => vault, indexUpdate: async (rel) => void (await requireIndex().update(rel)), command: runCommand })
+    initPlugins({
+      vault: () => vault,
+      indexUpdate: async (rel) => void (await requireIndex().update(rel)),
+      command: runCommand,
+      alert: alertUser,
+      notificationOn: pluginNotificationOn
+    })
     initWindows({
       main: () => win,
       create: (opts, hash) => makeAppWindow(opts, hash),

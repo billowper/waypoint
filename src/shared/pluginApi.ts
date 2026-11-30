@@ -81,7 +81,11 @@ export interface PluginHost {
     open(cwd: string, prompt: string): Promise<void>
   }
 
-  toast(title: string, body: string, open?: { view: string; state?: unknown }): void
+  /**
+   * A notification: in the app when Waypoint is in front, otherwise a Windows toast. `view` opens one of the plugin's
+   * views when clicked; `kind` names one of the manifest's "notifications", which Bill can turn off in Settings.
+   */
+  toast(title: string, body: string, open?: { view?: string; state?: unknown; kind?: string }): void
   openView(view: string, state?: unknown): void
   /** Written to dataDir/plugin.log */
   log: { info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void }
@@ -128,6 +132,15 @@ export interface PluginCommandDef {
   danger?: boolean
 }
 
+/** A kind of notification the plugin shows (host.toast's `kind`); Settings has a switch for each */
+export interface PluginNotificationDef {
+  id: string
+  title: string
+  description?: string
+  /** On until Bill turns it off (default true) */
+  default: boolean
+}
+
 /** What a command's handler may answer with */
 export interface PluginCommandResult {
   toast?: string
@@ -144,6 +157,7 @@ export interface PluginManifest {
   views: PluginViewDef[]
   panels: PluginPanelDef[]
   commands: PluginCommandDef[]
+  notifications: PluginNotificationDef[]
 }
 
 /**
@@ -170,6 +184,7 @@ export interface PluginInfo {
   views: PluginViewDef[]
   panels: PluginPanelDef[]
   commands: PluginCommandDef[]
+  notifications: PluginNotificationDef[]
   /** The projects the plugin applies to (host.projects.setLinked); empty while it isn't running */
   linked: string[]
 }

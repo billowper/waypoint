@@ -69,6 +69,9 @@ call: it says so with `host.projects.setLinked` (below). For those projects ("li
   settings, star, flag, bug, bolt, bell, mail, link, globe, tag, image, code, terminal, heart, home, user, chat,
   tool, database, map). `scope`: `"project"` or `"tab"` (above).
 - `panels`: `id`, `title` (the section heading Waypoint draws), `page`, `where`: `"home"` or `"project"`.
+- `notifications` (optional): the kinds of `host.toast` the plugin shows, each `id`, `title`, optional `description`
+  and `default` (true unless false). Settings → Notifications has a switch per kind (enabled plugins only); a toast
+  with `kind` set to one that's off is dropped. Older Waypoints ignore the list and `kind`.
 - `commands`: `id`, `title`, `scope`: `"project"` or `"home"`, optional `when`: `"linked"` (default), `"unlinked"`,
   `"always"`, optional `danger: true`. Commands are answered by the main module, so they need `main`.
 - The old `views[].projectButton` is rejected with a reason: use `scope: "project"`.
@@ -154,7 +157,9 @@ interface PluginHost {
     open(cwd: string, prompt: string): Promise<void>
   }
 
-  toast(title: string, body: string, open?: { view: string; state?: unknown }): void
+  /** In the app's corner when Waypoint is in front, otherwise a Windows toast. Clicking opens `view` (if given).
+   *  `kind`: one of the manifest's "notifications"; dropped if Bill turned that kind off (no kind: always shown) */
+  toast(title: string, body: string, open?: { view?: string; state?: unknown; kind?: string }): void
   openView(view: string, state?: unknown): void
   log: { info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void }  // dataDir/plugin.log
 }

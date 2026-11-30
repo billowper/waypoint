@@ -1,4 +1,4 @@
-import { PLUGIN_API, PLUGIN_ID, type PluginCommandDef, type PluginManifest, type PluginPanelDef, type PluginViewDef } from '@shared/pluginApi'
+import { PLUGIN_API, PLUGIN_ID, type PluginCommandDef, type PluginManifest, type PluginNotificationDef, type PluginPanelDef, type PluginViewDef } from '@shared/pluginApi'
 
 /**
  * Checking plugin.json. Pure (no Electron, no disk), so it can be tried on its own.
@@ -77,6 +77,16 @@ function validateCommand(raw: unknown, i: number): PluginCommandDef | string {
   }
 }
 
+function validateNotification(raw: unknown, i: number): PluginNotificationDef | string {
+  if (!isObject(raw)) return `notifications[${i}] must be an object`
+  const id = text(raw.id)
+  if (!VIEW_ID.test(id)) return `notifications[${i}].id must be lower-case letters, digits and dashes`
+  const title = text(raw.title)
+  if (!title) return `notifications[${i}] ("${id}") needs a title`
+  if (raw.default !== undefined && typeof raw.default !== 'boolean') return `notifications[${i}] ("${id}"): "default" must be true or false`
+  return { id, title, ...(text(raw.description) ? { description: text(raw.description) } : {}), default: raw.default !== false }
+}
+
 /** Validate a list of definitions; ids must be unique within it */
 function list<T extends { id: string }>(raw: unknown, name: string, one: (v: unknown, i: number) => T | string): T[] | string {
   if (raw === undefined) return []
@@ -112,10 +122,12 @@ export function validateManifest(raw: unknown): ManifestResult {
   if (typeof panels === 'string') return { ok: false, error: panels }
   const commands = list(raw.commands, 'commands', validateCommand)
   if (typeof commands === 'string') return { ok: false, error: commands }
+  const notifications = list(raw.notifications, 'notifications', validateNotification)
+  if (typeof notifications === 'string') return { ok: false, error: notifications }
   // A command is answered by the main module's handler, so it can't exist without one
   if (commands.length && !main) return { ok: false, error: '"commands" need a "main" module to answer them' }
   return {
     ok: true,
-    manifest: { id, name, version, api: PLUGIN_API, description: text(raw.description), ...(main ? { main } : {}), views, panels, commands }
+    manifest: { id, name, version, api: PLUGIN_API, description: text(raw.description), ...(main ? { main } : {}), views, panels, commands, notifications }
   }
 }

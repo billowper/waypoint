@@ -3994,6 +3994,20 @@ img.item-icon {
   overflow-wrap: anywhere;
 }
 
+.notice-toast.clickable {
+  cursor: pointer;
+}
+
+.notice-toast .notice-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.notice-toast .notice-title + .notice-body {
+  color: var(--text);
+  white-space: pre-line;
+}
+
 .notice-toast.error {
   border-color: var(--danger);
   color: var(--danger);

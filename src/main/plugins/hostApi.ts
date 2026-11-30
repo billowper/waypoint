@@ -16,7 +16,6 @@ import { MAX as MAX_PICTURE, saveAttachment } from '../attachments'
 import { recordChange } from '../claudeLog'
 import { CLI_NOT_FOUND, claudeAvailable, openInClaudeApp, openInClaudeTerminal, plainPrompt } from '../claudeCode'
 import { prefs } from '../config'
-import { toast } from '../desktop'
 import { flushOthers } from '../windows'
 import { externalUrlOk } from './files'
 
@@ -32,6 +31,10 @@ export interface HostDeps {
   indexUpdate(rel: string): Promise<void>
   /** Run a command in the main window (open a view) */
   command(c: AppCommand): void
+  /** A notification: in the app when it's in front, otherwise a Windows toast */
+  alert(title: string, body: string, open?: AppCommand): void
+  /** Is this plugin's kind of notification switched on? (Settings, else the manifest's default) */
+  notificationOn(plugin: string, kind: string): boolean
 }
 
 /** The plugin a call comes from */
@@ -177,9 +180,11 @@ export async function hostCall(deps: HostDeps, who: Caller, method: string, para
     case 'claude.open':
       return claudeOpen(a, b)
     case 'toast': {
-      const open = c && typeof c === 'object' ? (c as { view?: unknown; state?: unknown }) : null
+      const open = c && typeof c === 'object' ? (c as { view?: unknown; state?: unknown; kind?: unknown }) : null
       const view = typeof open?.view === 'string' ? open.view : null
-      toast(String(a ?? ''), String(b ?? ''), view ? () => deps.command({ kind: 'open-plugin', plugin: who.id, view, state: open?.state }) : undefined)
+      // A kind Bill turned off in Settings is dropped; no kind (or one the manifest doesn't list) always shows
+      if (typeof open?.kind === 'string' && !deps.notificationOn(who.id, open.kind)) return
+      deps.alert(String(a ?? ''), String(b ?? ''), view ? { kind: 'open-plugin', plugin: who.id, view, state: open?.state } : undefined)
       return
     }
     case 'openView':

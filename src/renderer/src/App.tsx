@@ -121,18 +121,7 @@ export default function App() {
 
   useEffect(() => {
     // Jump list, tray, toast clicks and second launches arrive here
-    return window.api.onCommand((c) => {
-      const s = useStore.getState()
-      if ('nudge' in c && c.nudge) s.setNudge(c.nudge)
-      if (c.kind === 'nudge') return
-      if (c.kind === 'new-note') s.newNote('notes') // from the jump list or tray: a plain note
-      else if (c.kind === 'home') s.goHome()
-      else if (c.kind === 'open') s.notes.includes(c.path) && s.openFile(c.path, { newTab: c.newTab, reveal: c.reveal })
-      else if (c.kind === 'open-project') s.openProject(c.slug)
-      else if (c.kind === 'open-board') s.openBoard(c.slug)
-      else if (c.kind === 'open-plugin') s.openPlugin(c.plugin, c.view, c.state)
-      else if (c.kind === 'reveal') s.revealFolder(c.path)
-    })
+    return window.api.onCommand((c) => useStore.getState().runCommand(c))
   }, [])
 
   useEffect(() => {

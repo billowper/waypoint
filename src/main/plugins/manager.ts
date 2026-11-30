@@ -2,7 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { existsSync, promises as fs } from 'fs'
 import { basename, join, resolve } from 'path'
 import type { ChangeEvent } from '@shared/types'
-import { PLUGIN_ID, type PluginInfo, type PluginResult, type PluginStatus } from '@shared/pluginApi'
+import { PLUGIN_ID, type PluginInfo, type PluginManifest, type PluginResult, type PluginStatus } from '@shared/pluginApi'
 import type { FromRunner, ToRunner } from '../../plugin-runner/protocol'
 import { loadConfig, saveConfig } from '../config'
 import { broadcast } from '../windows'
@@ -99,11 +99,17 @@ function describe(p: FoundPlugin): PluginInfo {
     views: m?.views ?? [],
     panels: m?.panels ?? [],
     commands: m?.commands ?? [],
+    notifications: m?.notifications ?? [],
     linked: run?.linked ?? []
   }
 }
 
 /** Every plugin found, with its switch and status (looks at the folders again) */
+/** A plugin's manifest as last scanned (no disk access), for naming it and checking its notification kinds */
+export function knownManifest(id: string): PluginManifest | undefined {
+  return found.find((p) => p.id === id)?.manifest
+}
+
 export async function listPlugins(): Promise<PluginInfo[]> {
   const all = await rescan()
   startNew(all) // one that was switched on earlier and has just turned up (a folder added by hand) starts now

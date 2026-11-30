@@ -74,7 +74,7 @@ function HotkeySetting(p: { name: string; help: string; value: string; registere
 }
 
 export default function Settings() {
-  const { prefs, savePrefs, vault, openVault } = useStore()
+  const { prefs, savePrefs, vault, openVault, plugins } = useStore()
   const [info, setInfo] = useState<DesktopInfo | null>(null)
   const [backingUp, setBackingUp] = useState(false)
 
@@ -85,6 +85,7 @@ export default function Settings() {
   if (!prefs) return null
   const set = (patch: Partial<Prefs>) => savePrefs({ ...prefs, ...patch })
   const nudge = (patch: Partial<Prefs['nudges']>) => set({ nudges: { ...prefs.nudges, ...patch } })
+  const notify = (patch: Partial<Prefs['notifications']>) => set({ notifications: { ...prefs.notifications, ...patch } })
   const backup = (patch: Partial<Prefs['backup']>) => set({ backup: { ...prefs.backup, ...patch } })
   const backUpNow = async () => {
     setBackingUp(true)
@@ -349,6 +350,46 @@ ${(e as Error).message}`)
             </div>
           </>
         )}
+      </section>
+
+      <section className="card">
+        <h2>Notifications</h2>
+        <p className="setting-help">
+          Shown in the corner of the window when Waypoint is in front, otherwise as a Windows notification.
+        </p>
+        <label className="setting">
+          <div>
+            <div className="setting-name">Task changes from outside Waypoint</div>
+            <div className="setting-help">
+              When Claude, a plugin, an edit to the file or a git pull creates a task or moves one to another status. Changes you
+              make in Waypoint never notify you.
+            </div>
+          </div>
+          <input type="checkbox" checked={prefs.notifications.tasks} onChange={(e) => notify({ tasks: e.target.checked })} />
+        </label>
+        {plugins
+          .filter((p) => p.enabled && p.notifications.length)
+          .flatMap((p) =>
+            p.notifications.map((n) => {
+              const key = `${p.id}:${n.id}`
+              const on = prefs.notifications.plugins[key] ?? n.default
+              return (
+                <label className="setting" key={key}>
+                  <div>
+                    <div className="setting-name">
+                      {p.name}: {n.title}
+                    </div>
+                    {n.description && <div className="setting-help">{n.description}</div>}
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={(e) => notify({ plugins: { ...prefs.notifications.plugins, [key]: e.target.checked } })}
+                  />
+                </label>
+              )
+            })
+          )}
       </section>
 
       <section className="card">

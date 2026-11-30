@@ -260,6 +260,8 @@ export type AppCommand =
   | { kind: 'reveal'; path: string }
   /** A plugin's toast, or host.openView, opens one of its views */
   | { kind: 'open-plugin'; plugin: string; view: string; state?: unknown }
+  /** A notification shown in the app's corner (used when the window is in front); clicking it runs `open` */
+  | { kind: 'notice'; title: string; body: string; open?: AppCommand }
   /** Show a nudge as a banner in the app (used when the window is in front) */
   | { kind: 'nudge'; nudge: NudgeInfo }
 

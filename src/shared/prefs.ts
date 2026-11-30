@@ -6,6 +6,7 @@ export interface Prefs {
   /** Electron accelerator for the global quick-capture window; '' turns it off */
   captureHotkey: string
   nudges: NudgePrefs
+  notifications: NotificationPrefs
   theme: 'dark' | 'light' | 'system'
   /** The picked colour; everything else is calculated (see palette.ts) */
   colors: ThemeColors
@@ -50,6 +51,13 @@ export interface BackupPrefs {
   last: number
 }
 
+export interface NotificationPrefs {
+  /** Tasks created, or moved to another status, other than in Waypoint's UI (Claude, plugins, file edits, git pull) */
+  tasks: boolean
+  /** "<plugin id>:<kind>" → on/off; a kind not listed follows its manifest default */
+  plugins: Record<string, boolean>
+}
+
 export interface NudgePrefs {
   enabled: boolean
   /** Minimum gap between nudges */
@@ -80,6 +88,7 @@ export const DEFAULT_PREFS: Prefs = {
     muted: [],
     staleDays: 14
   },
+  notifications: { tasks: false, plugins: {} },
   theme: 'dark',
   colors: DEFAULT_COLORS,
   fonts: DEFAULT_FONTS,
@@ -97,6 +106,11 @@ export function withDefaults(p: Partial<Prefs> | undefined): Prefs {
     ...p,
     nudges: { ...DEFAULT_PREFS.nudges, ...p?.nudges },
     backup: { ...DEFAULT_PREFS.backup, ...p?.backup },
+    notifications: {
+      ...DEFAULT_PREFS.notifications,
+      ...p?.notifications,
+      plugins: { ...p?.notifications?.plugins }
+    },
     // Older settings had primary + accent; the primary was the main colour
     colors: {
       accent: (p?.colors as { primary?: string } | undefined)?.primary ?? p?.colors?.accent ?? DEFAULT_COLORS.accent
