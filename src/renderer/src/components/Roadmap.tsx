@@ -13,7 +13,39 @@ import { noteMenu, showMenu, taskMenu } from '../menus'
 // A project's roadmap: its milestones (projects/<slug>/milestones/*.md, src/main/milestones.ts) on a timeline by month,
 // with progress from the tasks that name them (`milestone:`). Undated milestones sit in "Someday" below.
 
-const PX_PER_DAY = 5
+// Zoom is pixels per day: the buttons pick a preset, Ctrl+wheel goes in between. Remembered per project.
+const ZOOMS = [
+  { label: 'Weeks', ppd: 16 },
+  { label: 'Months', ppd: 5 },
+  { label: 'Quarters', ppd: 2 },
+  { label: 'Years', ppd: 0.7 }
+]
+const MIN_PPD = 0.5
+const MAX_PPD = 30
+const clampPpd = (n: number) => Math.min(MAX_PPD, Math.max(MIN_PPD, n))
+const zoomKey = (slug: string) => `waypoint:roadmapZoom:${slug}`
+function readZoom(slug: string): number {
+  try {
+    const n = Number(localStorage.getItem(zoomKey(slug)))
+    return n ? clampPpd(n) : 5
+  } catch {
+    return 5
+  }
+}
+
+/** A card being dragged: where it was grabbed (inside the card) and where the pointer is now */
+interface Drag {
+  m: Milestone
+  grabX: number
+  grabY: number
+  x0: number
+  y0: number
+  x: number
+  y: number
+  moved: boolean
+}
+type Drop = { kind: 'date'; iso: string; x: number } | { kind: 'someday' } | { kind: 'none' }
+
 const CARD_W = 210
 const CARD_H = 84
 const LANE_GAP = 10
@@ -78,26 +110,34 @@ function MilestoneCard({
   p,
   selected,
   onSelect,
+  onPointerDown,
+  dateText,
+  extraClass = '',
   style
 }: {
   m: Milestone
   p: Progress
   selected: boolean
-  onSelect: () => void
+  onSelect?: () => void
+  onPointerDown?: (e: React.PointerEvent<HTMLButtonElement>) => void
+  /** Shown in place of the target date (the date a dragged card would get) */
+  dateText?: string
+  extraClass?: string
   style?: React.CSSProperties
 }) {
   return (
     <button
-      className={`roadmap-card status-${m.status} ${overdue(m) ? 'overdue' : ''} ${selected ? 'selected' : ''}`}
+      className={`roadmap-card status-${m.status} ${overdue(m) ? 'overdue' : ''} ${selected ? 'selected' : ''} ${extraClass}`}
       style={style}
       onClick={onSelect}
+      onPointerDown={onPointerDown}
       onDoubleClick={() => useStore.getState().openFile(m.path)}
       onContextMenu={(e) => showMenu(e, milestoneMenu(m))}
-      title={`${m.name}\n${formatTarget(m.target)} · ${MILESTONE_STATUS_LABEL[m.status]}\nDouble-click to open the note`}
+      title={`${m.name}\n${formatTarget(m.target)} · ${MILESTONE_STATUS_LABEL[m.status]}\nDrag to change its date · double-click to open the note`}
     >
       <span className="roadmap-card-name">{m.name}</span>
       <span className="roadmap-card-meta">
-        <span className="roadmap-date">{formatTarget(m.target)}</span>
+        <span className="roadmap-date">{dateText ?? formatTarget(m.target)}</span>
         <span className={`roadmap-status status-${m.status}`}>{overdue(m) ? 'Overdue' : MILESTONE_STATUS_LABEL[m.status]}</span>
       </span>
       <ProgressBar p={p} />
@@ -203,7 +243,15 @@ export default function Roadmap({ slug }: { slug: string }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
   const [newTarget, setNewTarget] = useState('')
+  const [ppd, setPpd] = useState(() => readZoom(slug))
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const justDragged = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLDivElement>(null)
+  const somedayBox = useRef<HTMLElement>(null)
+  // The day to keep in place when the zoom changes, and where it sits in the view
+  const zoomAnchor = useRef<{ day: number; offset: number } | null>(null)
 
   useEffect(() => {
     try {
@@ -212,6 +260,14 @@ export default function Roadmap({ slug }: { slug: string }) {
       /* not remembered */
     }
   }, [slug, showDone])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(zoomKey(slug), String(ppd))
+    } catch {
+      /* not remembered */
+    }
+  }, [slug, ppd])
 
   const milestones = useMemo(() => allMilestones.filter((m) => m.project === slug), [allMilestones, slug])
   const tasks = useMemo(() => allTasks.filter((t) => t.project === slug), [allTasks, slug])
@@ -228,36 +284,56 @@ export default function Roadmap({ slug }: { slug: string }) {
   // Tasks naming a milestone that has no note (typed by hand, or the note was deleted)
   const missing = [...new Set(tasks.filter((t) => t.milestone && !milestones.some((m) => sameName(m.name, t.milestone))).map((t) => t.milestone))]
 
-  // The timeline runs from the start of the month of the earliest date (or today) to a month past the last
+  // The timeline runs from a month before the earliest date (or today) to a few months past the last, leaving room to drag
   const today = dayNum(todayIso())
   const layout = useMemo(() => {
     const days = [today, ...dated.map((m) => dayNum(m.target))]
     const first = new Date(Math.min(...days) * DAY)
     const last = new Date(Math.max(...days) * DAY)
-    const start = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1) / DAY
-    const end = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 2, 1) / DAY
-    const months: { x: number; label: string }[] = []
+    const start = Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - 1, 1) / DAY
+    const end = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 4, 1) / DAY
+    // Month lines; when months get narrow only quarters, then only years, keep a label
+    const monthW = 30.4 * ppd
+    const every = monthW >= 44 ? 1 : monthW * 3 >= 44 ? 3 : 12
+    const months: { x: number; label: string; minor: boolean }[] = []
     for (let d = new Date(start * DAY); d.getTime() / DAY < end; d.setUTCMonth(d.getUTCMonth() + 1)) {
-      const label = d.toLocaleDateString(undefined, {
-        month: 'short',
-        timeZone: 'UTC',
-        ...(d.getUTCMonth() === 0 || months.length === 0 ? { year: 'numeric' } : {})
-      })
-      months.push({ x: (d.getTime() / DAY - start) * PX_PER_DAY, label })
+      const labelled = d.getUTCMonth() % every === 0
+      const label = !labelled
+        ? ''
+        : every === 12
+          ? String(d.getUTCFullYear())
+          : d.toLocaleDateString(undefined, {
+              month: 'short',
+              timeZone: 'UTC',
+              ...(d.getUTCMonth() === 0 || !months.some((x) => x.label) ? { year: 'numeric' } : {})
+            })
+      months.push({ x: (d.getTime() / DAY - start) * ppd, label, minor: !labelled })
+    }
+    // Close in, a faint line each Monday with its date
+    const weeks: { x: number; label: string }[] = []
+    if (ppd >= 10) {
+      for (let n = start; n < end; n++) {
+        const d = new Date(n * DAY)
+        if (d.getUTCDay() !== 1) continue
+        const x = (n - start) * ppd
+        // no number where it would run into a month's label
+        const clash = months.some((mo) => mo.label && x > mo.x - 26 && x < mo.x + 8 * mo.label.length + 20)
+        weeks.push({ x, label: clash ? '' : String(d.getUTCDate()) })
+      }
     }
     // Each card starts at its date; a card goes in the first lane where it doesn't overlap the one before
     const laneEnds: number[] = []
     const cards = dated.map((m) => {
-      const x = (dayNum(m.target) - start) * PX_PER_DAY
+      const x = (dayNum(m.target) - start) * ppd
       let lane = laneEnds.findIndex((endX) => endX + LANE_GAP <= x)
       if (lane < 0) lane = laneEnds.length
       laneEnds[lane] = x + CARD_W
       return { m, x, lane }
     })
-    const width = Math.max((end - start) * PX_PER_DAY, ...cards.map((c) => c.x + CARD_W + 24))
+    const width = Math.max((end - start) * ppd, ...cards.map((c) => c.x + CARD_W + 24))
     const height = AXIS_H + Math.max(1, laneEnds.length) * (CARD_H + LANE_GAP) + 8
-    return { start, months, cards, width, height, todayX: (today - start) * PX_PER_DAY }
-  }, [dated, today])
+    return { start, months, weeks, cards, width, height, todayX: (today - start) * ppd }
+  }, [dated, today, ppd])
 
   // Open on today, a little in from the left
   useLayoutEffect(() => {
@@ -266,7 +342,140 @@ export default function Roadmap({ slug }: { slug: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, layout.start])
 
+  // After a zoom, put the anchored day back where it was
+  useLayoutEffect(() => {
+    const a = zoomAnchor.current
+    if (a && scroller.current) scroller.current.scrollLeft = (a.day - layout.start) * ppd - a.offset
+    zoomAnchor.current = null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ppd])
+
+  /** Change the zoom, keeping the day at `offset` px into the view (default: the middle) where it is */
+  const zoomTo = (next: number, offset?: number) => {
+    next = clampPpd(next)
+    const sc = scroller.current
+    if (sc && next !== ppd) {
+      // The buttons zoom around today when it's in view, otherwise around the middle
+      const todayOff = layout.todayX - sc.scrollLeft
+      const off = offset ?? (todayOff >= 0 && todayOff <= sc.clientWidth ? todayOff : sc.clientWidth / 2)
+      zoomAnchor.current = { day: layout.start + (sc.scrollLeft + off) / ppd, offset: off }
+    }
+    setPpd(next)
+  }
+  const zoomRef = useRef(zoomTo)
+  zoomRef.current = zoomTo
+
+  const ppdNow = useRef(ppd)
+  ppdNow.current = ppd
+
+  // Ctrl+wheel zooms around the pointer (a non-passive listener, so the page itself doesn't zoom)
+  const hasTimeline = shown.length > 0
+  useEffect(() => {
+    const sc = scroller.current
+    if (!sc) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      zoomRef.current(ppdNow.current * Math.pow(1.0015, -e.deltaY), e.clientX - sc.getBoundingClientRect().left)
+    }
+    sc.addEventListener('wheel', onWheel, { passive: false })
+    return () => sc.removeEventListener('wheel', onWheel)
+  }, [hasTimeline])
+
+  // ---- Dragging a card: its left edge is its date. Drop on the timeline to set the date, on Someday to clear it.
+  const dropOf = (d: Drag): Drop => {
+    const sd = somedayBox.current?.getBoundingClientRect()
+    if (sd && d.x >= sd.left && d.x <= sd.right && d.y >= sd.top && d.y <= sd.bottom) return { kind: 'someday' }
+    const tl = scroller.current?.getBoundingClientRect()
+    const cv = canvas.current?.getBoundingClientRect()
+    if (!tl || !cv || d.y < tl.top - 20 || d.y > tl.bottom + 20) return { kind: 'none' }
+    const day = layout.start + Math.round((d.x - d.grabX - cv.left) / ppd)
+    return { kind: 'date', iso: isoOf(day), x: (day - layout.start) * ppd }
+  }
+  const dropFn = useRef(dropOf)
+  dropFn.current = dropOf
+
+  const startDrag = (e: React.PointerEvent<HTMLButtonElement>, m: Milestone) => {
+    if (e.button !== 0) return
+    const r = e.currentTarget.getBoundingClientRect()
+    const d: Drag = { m, grabX: e.clientX - r.left, grabY: e.clientY - r.top, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false }
+    dragRef.current = d
+  }
+
+  useEffect(() => {
+    let raf = 0
+    // Near either end of the timeline, keep scrolling while a card is held there
+    const edgeScroll = () => {
+      const d = dragRef.current
+      const sc = scroller.current
+      if (d?.moved && sc) {
+        const r = sc.getBoundingClientRect()
+        if (d.y >= r.top - 20 && d.y <= r.bottom + 20) {
+          if (d.x < r.left + 40) sc.scrollLeft -= 12
+          else if (d.x > r.right - 40) sc.scrollLeft += 12
+        }
+        setDrag({ ...d })
+      }
+      raf = requestAnimationFrame(edgeScroll)
+    }
+    const move = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      d.x = e.clientX
+      d.y = e.clientY
+      if (!d.moved && Math.hypot(d.x - d.x0, d.y - d.y0) > 4) {
+        d.moved = true
+        raf = requestAnimationFrame(edgeScroll)
+      }
+      if (d.moved) setDrag({ ...d })
+    }
+    const end = (commit: boolean) => {
+      const d = dragRef.current
+      dragRef.current = null
+      cancelAnimationFrame(raf)
+      if (!d?.moved) return
+      setDrag(null)
+      justDragged.current = true
+      setTimeout(() => (justDragged.current = false), 0)
+      if (!commit) return
+      const drop = dropFn.current(d)
+      const target = drop.kind === 'date' ? drop.iso : drop.kind === 'someday' ? '' : null
+      if (target !== null && target !== d.m.target) void useStore.getState().updateMilestone(d.m.path, { target })
+    }
+    // After Escape the button is still down: letting go over a card mustn't count as a click on it
+    let cancelled = false
+    const up = () => {
+      if (cancelled) {
+        cancelled = false
+        justDragged.current = true
+        setTimeout(() => (justDragged.current = false), 0)
+      }
+      end(true)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dragRef.current?.moved) {
+        end(false)
+        cancelled = true
+      }
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('keydown', key)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('keydown', key)
+    }
+  }, [])
+
   if (!project) return <div className="board-page">This project no longer exists.</div>
+
+  const drop = drag ? dropOf(drag) : null
+  const select = (path: string) => {
+    if (justDragged.current) return
+    setSelected(path === selected ? null : path)
+  }
 
   const sel = milestones.find((m) => m.path === selected) ?? null
 
@@ -295,6 +504,15 @@ export default function Roadmap({ slug }: { slug: string }) {
         >
           Show done{hiddenDone > 0 && !showDone ? <span className="count">{hiddenDone}</span> : null}
         </button>
+        {hasTimeline && (
+          <span className="segmented roadmap-zoom" title="Zoom (or Ctrl+scroll over the timeline)">
+            {ZOOMS.map((z) => (
+              <button key={z.label} className={Math.abs(ppd - z.ppd) < 0.01 ? 'on' : ''} onClick={() => zoomTo(z.ppd)}>
+                {z.label}
+              </button>
+            ))}
+          </span>
+        )}
         <button className="btn small" onClick={() => openBoard(slug)}>
           Task board
         </button>
@@ -338,31 +556,44 @@ export default function Roadmap({ slug }: { slug: string }) {
           </div>
         )}
 
-        {dated.length > 0 && (
-          <div className="roadmap-timeline" ref={scroller}>
-            <div className="roadmap-canvas" style={{ width: layout.width, height: layout.height }}>
+        {hasTimeline && (
+          <div className={`roadmap-timeline ${drop?.kind === 'date' ? 'drop' : ''}`} ref={scroller}>
+            <div className="roadmap-canvas" ref={canvas} style={{ width: layout.width, height: layout.height }}>
+              {layout.weeks.map((w) => (
+                <div key={'w' + w.x} className="roadmap-week" style={{ left: w.x }}>
+                  {w.label && <span>{w.label}</span>}
+                </div>
+              ))}
               {layout.months.map((mo) => (
-                <div key={mo.x} className="roadmap-month" style={{ left: mo.x }}>
-                  <span>{mo.label}</span>
+                <div key={mo.x} className={`roadmap-month ${mo.minor ? 'minor' : ''}`} style={{ left: mo.x }}>
+                  {mo.label && <span>{mo.label}</span>}
                 </div>
               ))}
               <div className="roadmap-today" style={{ left: layout.todayX }} title={`Today, ${formatTarget(isoOf(today))}`} />
+              {drop?.kind === 'date' && (
+                <div className="roadmap-drop-line" style={{ left: drop.x }}>
+                  <span>{formatTarget(drop.iso)}</span>
+                </div>
+              )}
               {layout.cards.map(({ m, x, lane }) => (
                 <MilestoneCard
                   key={m.path}
                   m={m}
                   p={progress(m)}
                   selected={m.path === selected}
-                  onSelect={() => setSelected(m.path === selected ? null : m.path)}
+                  onSelect={() => select(m.path)}
+                  onPointerDown={(e) => startDrag(e, m)}
+                  extraClass={drag?.m.path === m.path ? 'dragging' : ''}
                   style={{ left: x, top: AXIS_H + lane * (CARD_H + LANE_GAP), width: CARD_W, height: CARD_H }}
                 />
               ))}
+              {!dated.length && !drag && <div className="roadmap-hint">Drag a milestone up here to give it a date.</div>}
             </div>
           </div>
         )}
 
-        {someday.length > 0 && (
-          <section className="roadmap-someday">
+        {(someday.length > 0 || (drag && drag.m.target)) && (
+          <section className={`roadmap-someday ${drop?.kind === 'someday' ? 'drop' : ''}`} ref={somedayBox}>
             <h2>Someday</h2>
             <div className="roadmap-someday-cards">
               {someday.map((m) => (
@@ -371,12 +602,26 @@ export default function Roadmap({ slug }: { slug: string }) {
                   m={m}
                   p={progress(m)}
                   selected={m.path === selected}
-                  onSelect={() => setSelected(m.path === selected ? null : m.path)}
+                  onSelect={() => select(m.path)}
+                  onPointerDown={(e) => startDrag(e, m)}
+                  extraClass={drag?.m.path === m.path ? 'dragging' : ''}
                   style={{ width: CARD_W, height: CARD_H }}
                 />
               ))}
+              {drag && drag.m.target && <div className="roadmap-someday-drop">Drop here for no date</div>}
             </div>
           </section>
+        )}
+
+        {drag && (
+          <MilestoneCard
+            m={drag.m}
+            p={progress(drag.m)}
+            selected={false}
+            extraClass="ghost"
+            dateText={drop?.kind === 'date' ? formatTarget(drop.iso) : drop?.kind === 'someday' ? 'No date' : formatTarget(drag.m.target)}
+            style={{ left: drag.x - drag.grabX, top: drag.y - drag.grabY, width: CARD_W, height: CARD_H }}
+          />
         )}
 
         {sel && <Detail m={sel} tasks={tasksOf(sel)} onClose={() => setSelected(null)} />}

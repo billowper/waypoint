@@ -4106,6 +4106,94 @@ img.item-icon {
   white-space: nowrap;
 }
 
+.roadmap-month.minor {
+  border-left-color: color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+.roadmap-week {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+  pointer-events: none;
+}
+
+.roadmap-week span {
+  display: block;
+  padding: 7px 4px;
+  font-size: 11px;
+  color: var(--text-faint);
+  opacity: 0.7;
+}
+
+.roadmap-zoom button {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.roadmap-timeline.drop {
+  border-color: var(--accent);
+}
+
+.roadmap-drop-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px dashed var(--accent);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.roadmap-drop-line span {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.roadmap-hint {
+  position: absolute;
+  left: 16px;
+  top: calc(30px + 30px);
+  color: var(--text-faint);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.roadmap-card.dragging {
+  opacity: 0.35;
+}
+
+.roadmap-card.ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  border-color: var(--accent);
+}
+
+.roadmap-someday-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 210px;
+  height: 84px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+.roadmap-someday.drop .roadmap-someday-drop {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .roadmap-today {
   position: absolute;
   top: 0;
@@ -4140,6 +4228,8 @@ img.item-icon {
   padding: 7px 10px;
   overflow: hidden;
   cursor: pointer;
+  user-select: none;
+  touch-action: none;
 }
 
 .roadmap-someday-cards .roadmap-card {
@@ -4228,6 +4318,13 @@ img.item-icon {
 
 .roadmap-someday {
   margin-bottom: 16px;
+  padding: 6px;
+  margin-left: -6px;
+  border-radius: 8px;
+}
+
+.roadmap-someday.drop {
+  outline: 1px dashed var(--accent);
 }
 
 .roadmap-someday-cards {
