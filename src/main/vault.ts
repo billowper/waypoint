@@ -296,9 +296,10 @@ async function uniqueName(dir: string, base: string, ext: string, withFolder = f
 async function retitle(abs: string, oldTitle: string, newTitle: string) {
   if (oldTitle === newTitle || extname(abs).toLowerCase() !== '.md') return
   const text = await fs.readFile(abs, 'utf8')
-  const first = new RegExp(`^# ${escapeRegExp(oldTitle)}[ \\t]*(\\r?\\n|$)`)
+  // The heading is the first line, or the first after a frontmatter block (milestones, tasks, linked docs)
+  const first = new RegExp(`^(---\\r?\\n[\\s\\S]*?\\r?\\n---[ \\t]*\\r?\\n)?# ${escapeRegExp(oldTitle)}[ \\t]*(\\r?\\n|$)`)
   if (first.test(text)) {
-    await fs.writeFile(abs, text.replace(first, (_m, eol: string) => `# ${newTitle}${eol}`), 'utf8')
+    await fs.writeFile(abs, text.replace(first, (_m, fm: string | undefined, eol: string) => `${fm ?? ''}# ${newTitle}${eol}`), 'utf8')
   }
 }
 

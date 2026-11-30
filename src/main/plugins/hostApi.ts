@@ -80,6 +80,10 @@ function taskFields(raw: unknown): Partial<TaskFields> {
     out.labels = r.labels as string[]
   }
   if (r.archived !== undefined) out.archived = r.archived ? (typeof r.archived === 'string' ? r.archived : 'yes') : ''
+  if (r.milestone !== undefined) {
+    if (typeof r.milestone !== 'string') throw new Error('milestone must be a milestone name, or "" for none')
+    out.milestone = r.milestone
+  }
   return out
 }
 

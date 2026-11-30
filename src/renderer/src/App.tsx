@@ -18,6 +18,7 @@ import ProjectPage from './components/ProjectPage'
 import IconPicker from './components/IconPicker'
 import Board from './components/Board'
 import Gallery from './components/Gallery'
+import Roadmap from './components/Roadmap'
 import PluginView from './components/PluginView'
 import TaskBar from './components/TaskBar'
 import History from './components/History'
@@ -51,7 +52,7 @@ export default function App() {
   const projectColors = useStore((s) => {
     const v = s.view
     const slug =
-      v.kind === 'project' || v.kind === 'board' || v.kind === 'gallery'
+      v.kind === 'project' || v.kind === 'board' || v.kind === 'gallery' || v.kind === 'roadmap'
         ? v.slug
         : (v.kind === 'file' || v.kind === 'canvas' || v.kind === 'history') && v.path.startsWith('projects/')
           ? v.path.split('/')[1]
@@ -241,6 +242,7 @@ export default function App() {
             {view.kind === 'project' && <ProjectPage key={view.slug} slug={view.slug} />}
             {view.kind === 'board' && <Board key={view.slug} slug={view.slug} />}
             {view.kind === 'gallery' && <Gallery key={view.slug} slug={view.slug} />}
+            {view.kind === 'roadmap' && <Roadmap key={view.slug} slug={view.slug} />}
             {view.kind === 'history' && <History key={view.path} path={view.path} />}
             {view.kind === 'settings' && <Settings />}
             {tabs.some((t) => t.view.kind === 'canvas') && (

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Suggestion } from './components/Prompt'
 import type { ViewRef } from '@shared/types'
-import type { GitStatus, NudgeInfo, Project, Task, TaskFields, TreeNode, TreeOrder, VaultInfo, VaultSettings, VaultStats } from '@shared/types'
+import type { GitStatus, NudgeInfo, Project, Milestone, MilestoneFields, Task, TaskFields, TreeNode, TreeOrder, VaultInfo, VaultSettings, VaultStats } from '@shared/types'
 import { baseName, IDEAS_DIR, movedPath, pagesFolder } from '@shared/names'
 import { arrange, findNode } from '@shared/nesting'
 import type { Prefs } from '@shared/prefs'
@@ -15,6 +15,8 @@ export type View =
   | { kind: 'board'; slug: string }
   /** The pictures and videos in a project's gallery folders */
   | { kind: 'gallery'; slug: string }
+  /** A project's milestones on a timeline */
+  | { kind: 'roadmap'; slug: string }
   /** Git history of one note, or of the whole vault when path is '' */
   | { kind: 'history'; path: string }
   | { kind: 'settings' }
@@ -81,6 +83,7 @@ interface State {
   folders: string[]
   projects: Project[]
   tasks: Task[]
+  milestones: Milestone[]
   stats: VaultStats
   recent: string[]
   tabs: Tab[]
@@ -136,6 +139,7 @@ interface State {
   createProject(): Promise<void>
   openBoard(slug: string, opts?: { newTab?: boolean }): void
   openGallery(slug: string, opts?: { newTab?: boolean }): void
+  openRoadmap(slug: string, opts?: { newTab?: boolean }): void
   /**
    * Show a plugin's view in a new tab, or switch to the tab that has the same view and state
    * (`anyState`: the view is enough, e.g. from the sidebar, whatever state its page has saved since)
@@ -148,6 +152,9 @@ interface State {
   updateTask(path: string, patch: Partial<TaskFields>): Promise<void>
   /** Archive (on) or bring back tasks; they keep their status */
   archiveTasks(paths: string[], on: boolean): Promise<void>
+  /** Returns the new milestone's path, or null if it couldn't be made (the user was told why) */
+  createMilestone(project: string, name: string, fields?: Partial<MilestoneFields>): Promise<string | null>
+  updateMilestone(path: string, patch: Partial<MilestoneFields>): Promise<void>
   /** Re-check which projects are set up for Claude Code */
   refreshClaude(): Promise<void>
   refreshGit(): Promise<void>
@@ -276,7 +283,7 @@ const NAV_LIMIT = 100
 const navKey = (r: ViewRef) => JSON.stringify(r.kind === 'plugin' ? { kind: r.kind, plugin: r.plugin, view: r.view } : r)
 /** Where a remembered place is now, after a rename or move */
 function movedRef(r: ViewRef, from: string, to: string): ViewRef {
-  if (r.kind === 'project' || r.kind === 'board' || r.kind === 'gallery') {
+  if (r.kind === 'project' || r.kind === 'board' || r.kind === 'gallery' || r.kind === 'roadmap') {
     const moved = movedPath(`projects/${r.slug}`, from, to)
     if (!moved) return r
     return /^projects\/[^/]+$/.test(moved) ? { kind: r.kind, slug: moved.slice('projects/'.length) } : { kind: 'home' }
@@ -356,7 +363,7 @@ function saveTabs(vault: string | undefined, tabs: Tab[], activeTab: number) {
     const paths = tabs.map((t) =>
       t.view.kind === 'file'
         ? t.view.path
-        : t.view.kind === 'project' || t.view.kind === 'board' || t.view.kind === 'gallery'
+        : t.view.kind === 'project' || t.view.kind === 'board' || t.view.kind === 'gallery' || t.view.kind === 'roadmap'
           ? `${t.view.kind}:${t.view.slug}`
           : t.view.kind === 'plugin'
             ? `plugin:${JSON.stringify({ plugin: t.view.plugin, view: t.view.view, state: t.view.state })}`
@@ -387,9 +394,9 @@ function loadTabs(vault: string, notes: string[], projects: Project[]): { tabs: 
           return { id: ++nextId, view: { kind: 'plugin', plugin: r.plugin, view: r.view, ...(r.state === undefined ? {} : { state: r.state }) } }
         }
       }
-      const [, kind, slug] = /^(project|board|gallery):(.+)$/.exec(p ?? '') ?? []
+      const [, kind, slug] = /^(project|board|gallery|roadmap):(.+)$/.exec(p ?? '') ?? []
       if (slug && projects.some((x) => x.slug === slug)) {
-        return { id: ++nextId, view: { kind: kind as 'project' | 'board' | 'gallery', slug } }
+        return { id: ++nextId, view: { kind: kind as 'project' | 'board' | 'gallery' | 'roadmap', slug } }
       }
       return p && notes.includes(p) ? { id: ++nextId, view: { kind: 'file', path: p, docId: ++nextId } } : homeTab()
     })
@@ -428,7 +435,7 @@ export const useStore = create<State>((set, get) => {
     const expanded: Record<string, boolean> = {}
     for (const [k, v] of Object.entries(s.expanded)) expanded[movedPath(k, from, to) ?? k] = v
     const tabs = s.tabs.map((t): Tab => {
-      if (t.view.kind === 'project' || t.view.kind === 'board' || t.view.kind === 'gallery') {
+      if (t.view.kind === 'project' || t.view.kind === 'board' || t.view.kind === 'gallery' || t.view.kind === 'roadmap') {
         const moved = movedPath(`projects/${t.view.slug}`, from, to)
         if (!moved) return t
         // Still a project folder → follow its new name; moved somewhere else → it's no longer a project
@@ -503,6 +510,7 @@ export const useStore = create<State>((set, get) => {
     folders: [],
     projects: [],
     tasks: [],
+    milestones: [],
     stats: { notes: 0, projects: 0 },
     recent: [],
     tabs: [],
@@ -573,20 +581,21 @@ export const useStore = create<State>((set, get) => {
 
     async refresh() {
       if (!get().vault) return
-      const [tree, treeOrder, stats, recent, projects, tasks, icons] = await Promise.all([
+      const [tree, treeOrder, stats, recent, projects, tasks, milestones, icons] = await Promise.all([
         window.api.tree(),
         window.api.treeOrder().catch(() => get().treeOrder),
         window.api.stats(),
         window.api.recent(),
         window.api.projects(),
         window.api.tasks(),
+        window.api.milestones().catch(() => get().milestones),
         window.api.icons().catch(() => ({}))
       ])
       const notes: string[] = []
       const folders: string[] = []
       const boards: string[] = []
       flatten(tree, notes, folders, boards)
-      set({ tree, treeOrder, stats, recent, notes, folders, boards, projects, tasks, icons })
+      set({ tree, treeOrder, stats, recent, notes, folders, boards, projects, tasks, milestones, icons })
       get().refreshGit()
     },
 
@@ -639,6 +648,10 @@ export const useStore = create<State>((set, get) => {
 
     openGallery(slug, opts = {}) {
       openView({ kind: 'gallery', slug }, opts.newTab)
+    },
+
+    openRoadmap(slug, opts = {}) {
+      openView({ kind: 'roadmap', slug }, opts.newTab)
     },
 
     openPlugin(plugin, view, state, anyState) {
@@ -709,6 +722,32 @@ ${(e as Error).message}`)
         await enqueue(() => window.api.archiveTasks(paths, on))
       } catch (e) {
         alert(`Couldn't ${on ? 'archive' : 'restore'} the task${paths.length > 1 ? 's' : ''}.
+
+${(e as Error).message}`)
+      }
+      await get().refresh()
+    },
+
+    async createMilestone(project, name, fields) {
+      try {
+        const path = await enqueue(() => window.api.createMilestone(project, name, fields))
+        await get().refresh()
+        return path
+      } catch (e) {
+        alert(`Couldn't create the milestone.
+
+${(e as Error).message}`)
+        return null
+      }
+    },
+
+    async updateMilestone(path, patch) {
+      set((s) => ({ milestones: s.milestones.map((m) => (m.path === path ? { ...m, ...patch } : m)) }))
+      try {
+        await flushEditors() // the milestone note may be open with unsaved text
+        await enqueue(() => window.api.updateMilestone(path, patch))
+      } catch (e) {
+        alert(`Couldn't update the milestone.
 
 ${(e as Error).message}`)
       }
@@ -1157,7 +1196,7 @@ ${(e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )
           ? s.notes.includes(r.path)
           : r.kind === 'canvas'
             ? s.boards.includes(r.path)
-            : r.kind === 'project' || r.kind === 'board' || r.kind === 'gallery'
+            : r.kind === 'project' || r.kind === 'board' || r.kind === 'gallery' || r.kind === 'roadmap'
               ? s.projects.some((p) => p.slug === r.slug)
               : true
       const list = (step < 0 ? s.navBack : s.navForward).filter(exists)
@@ -1173,6 +1212,7 @@ ${(e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )
         else if (target.kind === 'project') s.openProject(target.slug)
         else if (target.kind === 'board') s.openBoard(target.slug)
         else if (target.kind === 'gallery') s.openGallery(target.slug)
+        else if (target.kind === 'roadmap') s.openRoadmap(target.slug)
         else if (target.kind === 'plugin') s.openPlugin(target.plugin, target.view, target.state)
         else if (target.kind === 'history') s.openHistory(target.path)
         else if (target.kind === 'settings') s.openSettings()

@@ -11,6 +11,7 @@ import {
   activeCount,
   labelsOf,
   liveFilters,
+  milestoneOptions,
   matcher,
   parseFilters,
   toggled,
@@ -37,6 +38,11 @@ function CardBody({ t }: { t: Task }) {
         <span className="task-id">{t.id}</span>
         {t.priority !== 'medium' && <span className={`badge priority-${t.priority}`}>{PRIORITY_LABEL[t.priority]}</span>}
         {t.due && <span className={`due ${dueState(t)}`}>{formatDue(t.due)}</span>}
+        {t.milestone && (
+          <span className="task-milestone" title={`Milestone: ${t.milestone}`}>
+            ◆ {t.milestone}
+          </span>
+        )}
         <Labels t={t} />
       </div>
     </>
@@ -140,7 +146,7 @@ function loadMode(slug: string): 'board' | 'list' {
 }
 
 export default function Board({ slug }: { slug: string }) {
-  const { tasks, projects, openFile, openProject, createTask, updateTask, archiveTasks } = useStore()
+  const { tasks, milestones, projects, openFile, openProject, openRoadmap, createTask, updateTask, archiveTasks } = useStore()
   const project = projects.find((p) => p.slug === slug)
   // The Archived chip swaps the board over to archived tasks (not remembered, like the Claude chip)
   const [showArchived, setShowArchived] = useState(false)
@@ -182,7 +188,9 @@ export default function Board({ slug }: { slug: string }) {
     }
   }
   const labels = labelsOf(mine)
-  const filters = liveFilters(saved.filters, mine)
+  const projectMilestones = milestones.filter((m) => m.project === slug)
+  const milestoneChoices = milestoneOptions(mine, projectMilestones)
+  const filters = liveFilters(saved.filters, mine, projectMilestones)
   const setFilters = (patch: Partial<TaskFilters>) => saveFilters({ ...saved, filters: { ...filters, ...patch } })
   const active = activeCount(filters)
 
@@ -403,6 +411,23 @@ export default function Board({ slug }: { slug: string }) {
               ))}
             </div>
           )}
+          {milestoneChoices.length > 0 && (
+            <div className="filter-group" role="group" aria-label="Milestones">
+              <button className="filter-label-link" title="Open the roadmap" onClick={() => openRoadmap(slug)}>
+                Milestone
+              </button>
+              {milestoneChoices.map((m) => (
+                <button
+                  key={m.key || '(none)'}
+                  className={`filter-chip ${filters.milestones.includes(m.key) ? 'on' : ''}`}
+                  aria-pressed={filters.milestones.includes(m.key)}
+                  onClick={() => setFilters({ milestones: toggled(filters.milestones, m.key) })}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
           {narrowed && (
             <div className="filter-group">
               <span>
@@ -535,6 +560,7 @@ export default function Board({ slug }: { slug: string }) {
                   <td className={`due ${dueState(t)}`}>{formatDue(t.due)}</td>
                   <td>
                     <div className="task-meta">
+                      {t.milestone && <span className="task-milestone">◆ {t.milestone}</span>}
                       <Labels t={t} />
                     </div>
                   </td>

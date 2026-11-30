@@ -14,16 +14,17 @@ import { z } from 'zod'
 import type { Vault } from '../main/vault'
 import { listProjects, readProject } from '../main/projects'
 import { listTasks } from '../main/tasks'
+import { listMilestones } from '../main/milestones'
 import { readLinked, sourceOf } from '../main/linkedDocs'
 import { NotesIndex } from '../main/notesIndex'
 import { CLAUDE_LABEL, TASK_STATUSES, isForClaude, type Project, type TaskStatus } from '@shared/types'
 import { splitFrontmatter } from '@shared/frontmatter'
 import { IDEAS_DIR } from '@shared/names'
-import { findNote, findTask, linkedNoteText, openVault, pickProject, projectForFolder, projectSummary, safely, sessionFolders, taskLine } from './common'
+import { findNote, findTask, linkedNoteText, openVault, pickProject, projectForFolder, projectSummary, safely, sessionFolders, taskLine, milestoneLine } from './common'
 import { registerWriteTools } from './writeTools'
 import { memoryPath, readMemory, recentSessions, registerMemoryTools } from './memoryTools'
 
-const VERSION = '0.4.0'
+const VERSION = '0.5.0'
 
 // --- Server ----------------------------------------------------------------------------------
 
@@ -32,7 +33,7 @@ const server = new McpServer(
   {
     instructions:
       'Waypoint is the user\'s notes/projects/tasks app. Its vault is plain markdown: projects live in projects/<slug>/ ' +
-      '(project.md = settings + overview, docs/, tasks/<KEY>-NNN.md, boards/). Start with waypoint_overview to see the ' +
+      '(project.md = settings + overview, docs/, tasks/<KEY>-NNN.md, milestones/ (the roadmap), boards/). Start with waypoint_overview to see the ' +
       'project this session belongs to and what is open. Task statuses: backlog, todo, doing, done. ' +
       'You can also keep things up to date: move tasks as work progresses (doing when you start, done when finished), ' +
       'tasks labelled "claude" are the ones the user assigned to you; ' +
@@ -105,7 +106,7 @@ server.registerTool(
   {
     title: 'Get project',
     description:
-      'A project\'s settings (status, tags, repo, links, bookmarks, gallery folders), overview, docs, boards and task counts. Defaults to this session\'s project.',
+      'A project\'s settings (status, tags, repo, links, bookmarks, gallery folders), overview, milestones (roadmap), docs, boards and task counts. Defaults to this session\'s project.',
     inputSchema: { project: z.string().optional().describe('Project slug or title; omit for this session\'s project') },
     annotations: READ_ONLY
   },
@@ -113,13 +114,16 @@ server.registerTool(
     const vault = openVault()
     const p = await readProject(vault, (await pickProject(server, vault, project)).slug)
     const tasks = await listTasks(vault, p.slug)
+    const milestones = (await listMilestones(vault, p.slug)).sort(
+      (a, b) => (a.target || '9999').localeCompare(b.target || '9999') || a.name.localeCompare(b.name)
+    )
     const notes = await vault.notePaths(p.dir)
     const boards: string[] = []
     const walk = (nodes: Awaited<ReturnType<Vault['tree']>>) => {
       for (const n of nodes) n.type === 'dir' ? walk(n.children ?? []) : n.name.endsWith('.excalidraw') && boards.push(n.path)
     }
     walk(await vault.tree(p.dir))
-    const docs = notes.filter((n) => !/\/(tasks|claude)\//.test(n) && !n.endsWith('/project.md'))
+    const docs = notes.filter((n) => !/\/(tasks|claude|milestones)\//.test(n) && !n.endsWith('/project.md'))
     // Linked docs say which repo file they show
     const shows = new Map<string, string>()
     for (const d of docs) {
@@ -134,6 +138,7 @@ server.registerTool(
       p.bookmarks.length ? `bookmarks:\n${p.bookmarks.map((b) => `- ${b.title}: ${b.path}`).join('\n')}` : '',
       p.galleries.length ? `gallery folders:\n${p.galleries.map((g) => `- ${g.title}: ${g.path}`).join('\n')}` : '',
       `\nOverview (${p.dir}/project.md):\n${p.overview || '(empty)'}`,
+      milestones.length ? `\nMilestones (roadmap, soonest first):\n${milestones.map((m) => milestoneLine(m, tasks)).join('\n')}` : '',
       `\nDocs and notes:\n${docs.map((d) => `- ${d}${shows.has(d) ? ` (linked doc, shows ${shows.get(d)} from the repo)` : ''}`).join('\n') || '(none)'}`,
       boards.length ? `\nBoards:\n${boards.map((b) => `- ${b}`).join('\n')}` : ''
     ]
@@ -154,12 +159,13 @@ server.registerTool(
       label: z.string().optional().describe('Only tasks with this label, e.g. "claude" for the ones assigned to you'),
       include_done: z.boolean().optional().describe('Include Done tasks (default false)'),
       include_archived: z.boolean().optional().describe('Include archived tasks (default false)'),
-      due_within_days: z.number().int().optional().describe('Only tasks due within this many days (overdue included)')
+      due_within_days: z.number().int().optional().describe('Only tasks due within this many days (overdue included)'),
+      milestone: z.string().optional().describe('Only tasks in this milestone (name, any case); "" for tasks with none')
     },
     annotations: READ_ONLY
   },
   safely(
-    async (a: { project?: string; status?: TaskStatus[]; label?: string; include_done?: boolean; include_archived?: boolean; due_within_days?: number }) => {
+    async (a: { project?: string; status?: TaskStatus[]; label?: string; include_done?: boolean; include_archived?: boolean; due_within_days?: number; milestone?: string }) => {
       const vault = openVault()
       const all = a.project === '*'
       const slug = all ? undefined : (await pickProject(server, vault, a.project)).slug
@@ -169,6 +175,10 @@ server.registerTool(
       else if (!a.include_done) tasks = tasks.filter((t) => t.status !== 'done')
       const label = a.label?.trim().toLowerCase()
       if (label) tasks = tasks.filter((t) => t.labels.some((l) => l.trim().toLowerCase() === label))
+      if (a.milestone !== undefined) {
+        const ms = a.milestone.trim().toLowerCase()
+        tasks = tasks.filter((t) => t.milestone.trim().toLowerCase() === ms)
+      }
       if (a.due_within_days !== undefined) {
         const limit = new Date(Date.now() + a.due_within_days * 86400000).toISOString().slice(0, 10)
         tasks = tasks.filter((t) => t.due && t.due <= limit)

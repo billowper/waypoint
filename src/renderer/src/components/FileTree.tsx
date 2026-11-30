@@ -26,7 +26,7 @@ const PROJECT_ROOT = /^projects\/[^/]+$/
 const TASKS_DIR = /^projects\/[^/]+\/tasks(\/|$)/
 
 export default function FileTree({ nodes, dir, pinned, depth }: Props) {
-  const { expanded, toggle, view, openFile, openCanvas, openBoard, openInNewWindow, createTask, selectedDir, selectDir, move, place, tasks, treeOrder } =
+  const { expanded, toggle, view, openFile, openCanvas, openBoard, openRoadmap, openInNewWindow, createTask, selectedDir, selectDir, move, place, tasks, milestones, treeOrder } =
     useStore()
   const rows = arrange(nodes, treeOrder[dir], pinned)
   const section = PROJECT_ROOT.test(dir) // first-level subsections of a project
@@ -130,6 +130,36 @@ export default function FileTree({ nodes, dir, pinned, depth }: Props) {
                 <Icon path={n.path} fallback={sectionIcon('tasks')} />
                 {section ? sectionLabel(n.name) : n.name}
                 <span className="tree-count">{tasks.filter((t) => t.project === boardOf && t.status !== 'done' && !t.archived).length || ''}</span>
+              </button>
+            </li>
+          )
+        }
+        // A project's milestones folder is its roadmap
+        const roadmapOf = n.type === 'dir' ? /^projects\/([^/]+)\/milestones$/.exec(n.path)?.[1] : undefined
+        if (roadmapOf) {
+          return (
+            <li key={n.path}>
+              <button
+                className={`tree-row dir task-board ${view.kind === 'roadmap' && view.slug === roadmapOf ? 'active' : ''} ${dropClass(n)}`}
+                style={pad}
+                data-path={n.path}
+                title="Open the roadmap (milestones)"
+                onClick={(e) => openRoadmap(roadmapOf, { newTab: e.ctrlKey })}
+                onContextMenu={(e) =>
+                  showMenu(e, [
+                    { label: 'Open roadmap', run: () => openRoadmap(roadmapOf) },
+                    { label: 'Open roadmap in new tab', run: () => openRoadmap(roadmapOf, { newTab: true }) },
+                    { label: 'Open roadmap in new window', run: () => openInNewWindow({ kind: 'roadmap', slug: roadmapOf }) },
+                    'separator',
+                    { label: 'Show in Explorer', run: () => window.api.reveal(n.path) }
+                  ])
+                }
+                {...drag(n)}
+              >
+                <span className="chev spacer" />
+                <Icon path={n.path} fallback={sectionIcon('milestones')} />
+                {section ? 'Roadmap' : n.name}
+                <span className="tree-count">{milestones.filter((m) => m.project === roadmapOf && m.status !== 'done').length || ''}</span>
               </button>
             </li>
           )

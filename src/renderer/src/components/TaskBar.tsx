@@ -7,7 +7,7 @@ import { dueState } from './Board'
 
 /** Task properties for the open task note, edited without touching its YAML */
 export default function TaskBar({ path }: { path: string }) {
-  const { tasks, updateTask, archiveTasks, openBoard, prefs } = useStore()
+  const { tasks, milestones, updateTask, archiveTasks, openBoard, prefs } = useStore()
   const task = tasks.find((t) => t.path === path)
   const [title, setTitle] = useState(task?.title ?? '')
   const [labels, setLabels] = useState(task?.labels.join(', ') ?? '')
@@ -62,6 +62,31 @@ export default function TaskBar({ path }: { path: string }) {
         onChange={(e) => updateTask(path, { due: e.target.value })}
         aria-label="Due date"
       />
+      {(() => {
+        const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+        const ms = milestones
+          .filter((m) => m.project === task.project && (m.status !== 'done' || same(m.name, task.milestone)))
+          .sort((a, b) => (a.target || '9999').localeCompare(b.target || '9999') || a.name.localeCompare(b.name))
+        if (!ms.length && !task.milestone) return null
+        const current = ms.find((m) => same(m.name, task.milestone))?.name ?? task.milestone
+        return (
+          <select
+            className="tb-milestone"
+            value={current}
+            aria-label="Milestone"
+            title="Milestone (see the project's roadmap)"
+            onChange={(e) => updateTask(path, { milestone: e.target.value })}
+          >
+            <option value="">No milestone</option>
+            {ms.map((m) => (
+              <option key={m.path} value={m.name}>
+                {m.name}
+              </option>
+            ))}
+            {current && !ms.some((m) => m.name === current) && <option value={current}>{current} (no note)</option>}
+          </select>
+        )
+      })()}
       <input
         className="tb-labels"
         value={labels}

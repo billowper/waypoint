@@ -7,8 +7,9 @@ import { Vault } from '../main/vault'
 import { listProjects } from '../main/projects'
 import { listTasks } from '../main/tasks'
 import { readLinked } from '../main/linkedDocs'
+import { listMilestones } from '../main/milestones'
 import { baseName } from '@shared/names'
-import { TASK_STATUSES, TASK_STATUS_LABEL, type LinkedDoc, type Project, type Task } from '@shared/types'
+import { MILESTONE_STATUS_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type LinkedDoc, type Milestone, type Project, type Task } from '@shared/types'
 
 // --- Which vault ---------------------------------------------------------------------------
 
@@ -94,6 +95,7 @@ export function taskLine(t: Task): string {
   if (t.priority !== 'medium') bits.push(`priority ${t.priority}`)
   if (t.due) bits.push(t.due < today() && t.status !== 'done' ? `OVERDUE (due ${t.due})` : `due ${t.due}`)
   if (t.labels.length) bits.push(`labels: ${t.labels.join(', ')}`)
+  if (t.milestone) bits.push(`milestone: ${t.milestone}`)
   if (t.archived) bits.push('ARCHIVED')
   return `- ${bits.join(' · ')}  (${t.path})`
 }
@@ -159,6 +161,46 @@ export async function refuseLinked(vault: Vault, path: string): Promise<void> {
     `${path} is a linked doc: it shows ${d.file || d.source} and can't be edited here. Edit that file in the repo instead. ` +
       "(Which file it shows is the `source` in its frontmatter; the user can change that in Waypoint's markdown view.)"
   )
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** One milestone with its target, status and how many of its tasks are done */
+export function milestoneLine(m: Milestone, tasks: Task[]): string {
+  const mine = tasks.filter((t) => t.project === m.project && sameName(t.milestone, m.name))
+  const late = m.target && m.status !== 'done' && m.target < today()
+  const bits = [
+    m.name,
+    `[${MILESTONE_STATUS_LABEL[m.status]}]`,
+    m.target ? (late ? `OVERDUE (target ${m.target})` : `target ${m.target}`) : 'no date (someday)',
+    `${mine.filter((t) => t.status === 'done').length}/${mine.length} tasks done`
+  ]
+  return `- ${bits.join(' · ')}  (${m.path})`
+}
+
+/**
+ * The milestone a task should name: an existing one in the project (any case gives its exact name), or '' to clear.
+ * Throws with the choices otherwise, so tasks never point at a milestone that has no note.
+ */
+export async function resolveMilestone(vault: Vault, slug: string, name: string): Promise<string> {
+  if (!name.trim()) return ''
+  const ms = await listMilestones(vault, slug)
+  const m = ms.find((x) => sameName(x.name, name))
+  if (m) return m.name
+  throw new Error(
+    `No milestone "${name}" in ${slug}. ` +
+      (ms.length ? `Its milestones: ${ms.map((x) => x.name).join(', ')}.` : 'It has none yet.') +
+      ' Create one with waypoint_create_milestone first.'
+  )
+}
+
+/** A milestone by name (any case) or path, in the given project */
+export async function findMilestone(vault: Vault, slug: string, milestone: string): Promise<Milestone> {
+  const key = milestone.trim().replace(/\\/g, '/')
+  const ms = await listMilestones(vault, slug)
+  const m = ms.find((x) => x.path === key || sameName(x.name, key))
+  if (!m) throw new Error(`No milestone "${milestone}" in ${slug}${ms.length ? ` (it has: ${ms.map((x) => x.name).join(', ')})` : ''}`)
+  return m
 }
 
 /** A task by ID (WR-003) or path */

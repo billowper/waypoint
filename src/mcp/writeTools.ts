@@ -11,17 +11,18 @@ import { z } from 'zod'
 import { existsSync, promises as fs } from 'fs'
 import type { Vault } from '../main/vault'
 import { createProject, readProject, saveProject } from '../main/projects'
-import { createTask, updateTask } from '../main/tasks'
+import { createTask, listTasks, updateTask } from '../main/tasks'
+import { createMilestone, followMilestoneRename, updateMilestone } from '../main/milestones'
 import { NotesIndex } from '../main/notesIndex'
 import { moveIcons } from '../main/iconMap'
 import { moveInTreeOrder } from '../main/treeOrder'
 import { updateLinks } from '../main/relink'
 import { askApp, type BridgeRequest } from '../main/bridge'
 import { recordChange, type NewChange } from '../main/claudeLog'
-import { PRIORITIES, PROJECT_STATUSES, TASK_STATUSES, type Priority, type ProjectSettings, type ProjectStatus, type TaskFields, type TaskStatus } from '@shared/types'
+import { MILESTONE_STATUSES, PRIORITIES, PROJECT_STATUSES, TASK_STATUSES, type MilestoneStatus, type Priority, type ProjectSettings, type ProjectStatus, type TaskFields, type TaskStatus } from '@shared/types'
 import { joinFrontmatter, splitFrontmatter } from '@shared/frontmatter'
 import { IDEAS_DIR } from '@shared/names'
-import { findNote, findTask, openVault, pickProject, refuseLinked, safely, taskLine, today } from './common'
+import { findMilestone, findNote, findTask, milestoneLine, openVault, pickProject, refuseLinked, resolveMilestone, safely, taskLine, today } from './common'
 import { createLinked, readLinked } from '../main/linkedDocs'
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
@@ -54,6 +55,7 @@ async function relocate(vault: Vault, req: Extract<BridgeRequest, { op: 'rename'
     await moveIcons(vault, req.path, to)
     await moveInTreeOrder(vault, req.path, to)
     await updateLinks(vault, index, before, req.path, to)
+    await followMilestoneRename(vault, req.path, to) // a renamed milestone takes its tasks with it, as in the app
   }
   return to
 }
@@ -96,6 +98,10 @@ export function appendUnder(doc: string, heading: string, text: string): string 
   return lines.join('\n')
 }
 
+const milestoneSchema = z
+  .string()
+  .describe('Name of one of the project\'s milestones (see waypoint_get_project); "" for none. Must already exist')
+
 const dueSchema = z
   .string()
   .regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Use YYYY-MM-DD, or "" to clear')
@@ -114,14 +120,16 @@ export function registerWriteTools(server: McpServer) {
         priority: z.enum(PRIORITIES).optional().describe('Default medium'),
         due: dueSchema.optional(),
         labels: z.array(z.string()).optional(),
+        milestone: milestoneSchema.optional(),
         description: z.string().optional().describe('Markdown body: details, acceptance criteria, links')
       },
       annotations: WRITE
     },
-    safely(async (a: { title: string; project?: string; status?: TaskStatus; priority?: Priority; due?: string; labels?: string[]; description?: string }) => {
+    safely(async (a: { title: string; project?: string; status?: TaskStatus; priority?: Priority; due?: string; labels?: string[]; milestone?: string; description?: string }) => {
       const vault = openVault()
       const p = await pickProject(server, vault, a.project)
-      const rel = await createTask(vault, p.slug, { title: a.title, status: a.status, priority: a.priority, due: a.due, labels: a.labels })
+      const milestone = a.milestone === undefined ? undefined : await resolveMilestone(vault, p.slug, a.milestone)
+      const rel = await createTask(vault, p.slug, { title: a.title, status: a.status, priority: a.priority, due: a.due, labels: a.labels, milestone })
       if (a.description?.trim()) {
         const { data } = splitFrontmatter(await vault.read(rel))
         await vault.write(rel, joinFrontmatter(data, `\n${a.description.trim()}\n`))
@@ -137,7 +145,7 @@ export function registerWriteTools(server: McpServer) {
     {
       title: 'Update task',
       description:
-        'Change a task: move it between statuses (backlog, todo, doing, done), retitle, reprioritise, set due date or labels, ' +
+        'Change a task: move it between statuses (backlog, todo, doing, done), retitle, reprioritise, set due date, labels or milestone, ' +
         'replace its description, add a dated progress note, or archive it (hides it from the board; it keeps its status). ' +
         'Only the fields given change.',
       inputSchema: {
@@ -147,13 +155,14 @@ export function registerWriteTools(server: McpServer) {
         priority: z.enum(PRIORITIES).optional(),
         due: dueSchema.optional(),
         labels: z.array(z.string()).optional().describe('Replaces the labels'),
+        milestone: milestoneSchema.optional(),
         description: z.string().optional().describe('Replaces the whole description (markdown body)'),
         add_note: z.string().optional().describe('Appended to the description as a dated progress note'),
         archived: z.boolean().optional().describe('true archives the task, false brings it back')
       },
       annotations: WRITE
     },
-    safely(async (a: { task: string; status?: TaskStatus; title?: string; priority?: Priority; due?: string; labels?: string[]; description?: string; add_note?: string; archived?: boolean }) => {
+    safely(async (a: { task: string; status?: TaskStatus; title?: string; priority?: Priority; due?: string; labels?: string[]; milestone?: string; description?: string; add_note?: string; archived?: boolean }) => {
       const vault = openVault()
       await flushApp(vault)
       const before = await findTask(vault, a.task)
@@ -161,6 +170,7 @@ export function registerWriteTools(server: McpServer) {
       const patch: Partial<TaskFields> = {}
       for (const k of ['status', 'title', 'priority', 'due', 'labels'] as const) if (a[k] !== undefined) (patch as any)[k] = a[k]
       if (a.archived !== undefined) patch.archived = a.archived ? today() : ''
+      if (a.milestone !== undefined) patch.milestone = await resolveMilestone(vault, before.project, a.milestone)
       await updateTask(vault, before.path, patch)
       if (a.description !== undefined || a.add_note?.trim()) {
         const { data, body } = splitFrontmatter(await vault.read(before.path))
@@ -171,7 +181,7 @@ export function registerWriteTools(server: McpServer) {
       const after = await findTask(vault, before.path)
       const what = [
         before.status !== after.status ? `${before.status} → ${after.status}` : '',
-        ...(['title', 'priority', 'due'] as const).filter((k) => before[k] !== after[k]).map((k) => `${k}: ${after[k] || '(none)'}`),
+        ...(['title', 'priority', 'due', 'milestone'] as const).filter((k) => before[k] !== after[k]).map((k) => `${k}: ${after[k] || '(none)'}`),
         !!before.archived !== !!after.archived ? (after.archived ? 'archived' : 'unarchived') : '',
         a.labels ? 'labels' : '',
         a.description !== undefined ? 'description' : '',
@@ -396,6 +406,67 @@ export function registerWriteTools(server: McpServer) {
       const changed = await applyProjectChanges(vault, p.slug, a)
       await logChange(vault, { tool: 'update_project', action: 'updated', path: `${p.dir}/project.md`, summary: changed.join(', ') || 'no change' }, old)
       return changed.length ? `Updated ${p.title}: ${changed.join(', ')}` : 'Nothing to change.'
+    })
+  )
+
+  server.registerTool(
+    'waypoint_create_milestone',
+    {
+      title: 'Create milestone',
+      description:
+        'Add a milestone to a project\'s roadmap: a note in projects/<slug>/milestones/<name>.md with a target date and status. ' +
+        'Tasks join it with waypoint_update_task / waypoint_create_task `milestone`. Default: this session\'s project.',
+      inputSchema: {
+        name: z.string().min(1).describe('Also the file name, and what tasks put in `milestone`'),
+        project: z.string().optional().describe('Project slug or title; omit for this session\'s project'),
+        target: dueSchema.optional().describe('Target date YYYY-MM-DD; omit or "" for "someday"'),
+        status: z.enum(MILESTONE_STATUSES).optional().describe('Default planned'),
+        description: z.string().optional().describe('Markdown under its title: goals, scope, notes')
+      },
+      annotations: WRITE
+    },
+    safely(async (a: { name: string; project?: string; target?: string; status?: MilestoneStatus; description?: string }) => {
+      const vault = openVault()
+      const p = await pickProject(server, vault, a.project)
+      const rel = await createMilestone(vault, p.slug, a.name, { target: a.target, status: a.status })
+      if (a.description?.trim()) {
+        const { data, body } = splitFrontmatter(await vault.read(rel))
+        await vault.write(rel, joinFrontmatter(data, `${body.trimEnd()}\n\n${a.description.trim()}\n`))
+      }
+      const m = await findMilestone(vault, p.slug, rel)
+      await logChange(vault, { tool: 'create_milestone', action: 'created', path: rel, summary: m.name })
+      return `Created ${milestoneLine(m, [])}`
+    })
+  )
+
+  server.registerTool(
+    'waypoint_update_milestone',
+    {
+      title: 'Update milestone',
+      description:
+        'Change a milestone\'s target date or status (planned, active, done). To rename it use waypoint_rename on its note ' +
+        '(its tasks follow). Default: this session\'s project.',
+      inputSchema: {
+        milestone: z.string().describe('Milestone name or path'),
+        project: z.string().optional().describe('Project slug or title; omit for this session\'s project'),
+        target: dueSchema.optional().describe('Target date YYYY-MM-DD ("" = someday)'),
+        status: z.enum(MILESTONE_STATUSES).optional()
+      },
+      annotations: WRITE
+    },
+    safely(async (a: { milestone: string; project?: string; target?: string; status?: MilestoneStatus }) => {
+      const vault = openVault()
+      await flushApp(vault)
+      const p = await pickProject(server, vault, a.project)
+      const before = await findMilestone(vault, p.slug, a.milestone)
+      const old = await textBefore(vault, before.path)
+      const after = await updateMilestone(vault, before.path, { target: a.target, status: a.status })
+      const what = [
+        before.status !== after.status ? `${before.status} → ${after.status}` : '',
+        before.target !== after.target ? `target: ${after.target || '(someday)'}` : ''
+      ].filter(Boolean)
+      await logChange(vault, { tool: 'update_milestone', action: 'updated', path: after.path, summary: `${after.name}: ${what.join(', ') || 'no change'}` }, old)
+      return `Updated ${milestoneLine(after, await listTasks(vault, p.slug))}`
     })
   )
 

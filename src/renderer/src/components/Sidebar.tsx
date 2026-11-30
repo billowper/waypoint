@@ -15,7 +15,7 @@ import { pluginsFor, projectCommandItems, projectViews } from '../pluginUi'
 /** General notes live here (the Notes item) */
 const NOTES_DIR = 'notes'
 /** Project folders shown first, in this order */
-const PROJECT_ORDER = ['docs', 'wiki', 'tasks', 'boards']
+const PROJECT_ORDER = ['docs', 'wiki', 'tasks', 'milestones', 'boards']
 /** Dragging a project row to put it somewhere else in the list */
 const PROJECT_DRAG = 'application/x-waypoint-project'
 
@@ -26,7 +26,7 @@ function projectChildren(tree: TreeNode[], slug: string): TreeNode[] {
 
 /** The project the current tab belongs to, if any */
 function focusedProject(view: ReturnType<typeof useStore.getState>['view']): string | null {
-  if (view.kind === 'project' || view.kind === 'board' || view.kind === 'gallery') return view.slug
+  if (view.kind === 'project' || view.kind === 'board' || view.kind === 'gallery' || view.kind === 'roadmap') return view.slug
   // A plugin view opened for a project (its project button)
   if (view.kind === 'plugin') {
     const slug = (view.state as { project?: unknown } | undefined)?.project

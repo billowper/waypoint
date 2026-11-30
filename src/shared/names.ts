@@ -21,7 +21,7 @@ export function baseName(rel: string): string {
 }
 
 /** Folders the vault's layout depends on: a note beside one of these never owns it */
-const LAYOUT_FOLDER = /^(notes|ideas|projects|projects\/[^/]+\/(docs|wiki|tasks|boards|claude))$/
+const LAYOUT_FOLDER = /^(notes|ideas|projects|projects\/[^/]+\/(docs|wiki|tasks|boards|milestones|claude))$/
 
 /** The folder holding a note's sub-pages: same name, right beside it. Null for anything that can't have any. */
 export function pagesFolder(rel: string): string | null {

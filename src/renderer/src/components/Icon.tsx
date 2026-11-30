@@ -69,6 +69,13 @@ const SECTION_ICONS: Record<string, () => ReactNode> = {
       <circle cx="5.6" cy="6.3" r="1.1" />
       <path d="M2.5 12l3.4-3.4 2.4 2.3 2-1.9 3.2 3" />
     </LineIcon>
+  ),
+  /** milestones/ shows as the Roadmap row: a path with flags along it */
+  milestones: () => (
+    <LineIcon>
+      <path d="M2 13.5h12" />
+      <path d="M4 13.5V3.5l3 1.5-3 1.5M10.5 13.5V6.5l3 1.5-3 1.5" />
+    </LineIcon>
   )
 }
 

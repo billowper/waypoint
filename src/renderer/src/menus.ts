@@ -33,6 +33,7 @@ function openItems(ref: ViewRef): MenuItem[] {
     if (ref.kind === 'project') return s.openProject(ref.slug, { newTab })
     if (ref.kind === 'board') return s.openBoard(ref.slug, { newTab })
     if (ref.kind === 'gallery') return s.openGallery(ref.slug, { newTab })
+    if (ref.kind === 'roadmap') return s.openRoadmap(ref.slug, { newTab })
     if (ref.kind === 'plugin') return s.openPlugin(ref.plugin, ref.view, ref.state)
     if (ref.kind === 'history') return s.openHistory(ref.path, { newTab })
     if (ref.kind === 'settings') return s.openSettings()
@@ -92,6 +93,24 @@ function assignItems(t: Task): MenuItem[] {
   return [{ label: assigned ? 'Unassign from Claude' : 'Assign to Claude', run: () => setForClaude(t, !assigned) }]
 }
 
+/** "Milestone: …" for the project's milestones that aren't done (and the task's own), plus "No milestone" */
+function milestoneItems(t: Task): MenuItem[] {
+  const s = store()
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const ms = s.milestones
+    .filter((m) => m.project === t.project && (m.status !== 'done' || same(m.name, t.milestone)))
+    .sort((a, b) => (a.target || '9999').localeCompare(b.target || '9999') || a.name.localeCompare(b.name))
+  if (!ms.length && !t.milestone) return []
+  return [
+    ...ms.map((m) => ({
+      label: `Milestone: ${m.name}`,
+      checked: same(m.name, t.milestone),
+      run: () => s.updateTask(t.path, { milestone: same(m.name, t.milestone) ? '' : m.name })
+    })),
+    ...(t.milestone ? [{ label: 'No milestone', run: () => s.updateTask(t.path, { milestone: '' }) }] : [])
+  ]
+}
+
 /** A task anywhere it's listed: open it, send it to Claude Code, move it, set its priority, archive or delete it */
 export function taskMenu(t: Task): MenuItem[] {
   const s = store()
@@ -110,6 +129,8 @@ export function taskMenu(t: Task): MenuItem[] {
       label: `Priority: ${PRIORITY_LABEL[p]}`,
       run: () => s.updateTask(t.path, { priority: p })
     })),
+    sep,
+    ...milestoneItems(t),
     sep,
     t.archived
       ? { label: 'Unarchive', run: () => s.archiveTasks([t.path], false) }
@@ -190,6 +211,7 @@ export function projectMenu(slug: string): MenuItem[] {
     iconItem(dir),
     { label: 'Open task board', run: () => s.openBoard(slug) },
     { label: 'Open task board in new window', run: () => s.openInNewWindow({ kind: 'board', slug }) },
+    { label: 'Open roadmap', run: () => s.openRoadmap(slug) },
     ...(s.projects.find((p) => p.slug === slug)?.galleries.length ? [{ label: 'Open gallery', run: () => s.openGallery(slug) }] : []),
     { label: 'New task', run: async () => {
         const p = await s.createTask(slug, { title: 'New task' })

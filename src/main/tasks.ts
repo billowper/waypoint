@@ -34,7 +34,8 @@ function taskFrom(path: string, project: string, text: string): Task {
     labels: strList(data.labels),
     created: str(data.created),
     completed: str(data.completed),
-    archived
+    archived,
+    milestone: str(data.milestone).trim()
   }
 }
 
@@ -64,11 +65,12 @@ function writeFields(data: Record<string, unknown>, t: TaskFields & { id: string
   const out: Record<string, unknown> = { id: t.id, title: t.title, status: t.status, priority: t.priority }
   if (t.due) out.due = t.due
   if (t.labels.length) out.labels = t.labels
+  if (t.milestone) out.milestone = t.milestone
   out.created = t.created || today()
   if (t.completed) out.completed = t.completed
   if (t.archived) out.archived = t.archived === ARCHIVED_UNDATED ? true : t.archived
   for (const [k, v] of Object.entries(data))
-    if (!(k in out) && !['due', 'labels', 'completed', 'archived'].includes(k)) out[k] = v
+    if (!(k in out) && !['due', 'labels', 'milestone', 'completed', 'archived'].includes(k)) out[k] = v
   return out
 }
 
@@ -133,6 +135,7 @@ export async function createTask(
         priority: fields.priority ?? 'medium',
         due: fields.due ?? '',
         labels: fields.labels ?? [],
+        milestone: fields.milestone?.trim() ?? '',
         archived: '',
         created: today(),
         completed: status === 'done' ? today() : ''

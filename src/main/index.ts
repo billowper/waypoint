@@ -18,8 +18,9 @@ import {
 } from './projects'
 import { CLI_NOT_FOUND, claudeStatus, connectClaude, disconnectClaude, openInClaudeApp, openInClaudeTerminal, reposSetUp, taskPrompt, writeInstructions } from './claudeCode'
 import { archiveTasks, createTask, isTaskPath, listTasks, updateTask } from './tasks'
+import { createMilestone, followMilestoneRename, listMilestones, updateMilestone } from './milestones'
 import { VaultGit } from './git'
-import type { LinkedDoc, ProjectSettings, TaskFields, VaultSettings } from '@shared/types'
+import type { LinkedDoc, MilestoneFields, ProjectSettings, TaskFields, VaultSettings } from '@shared/types'
 import { createLinked, isInside, isMarkdownFile, linkTarget, nameFor, projectOfPath, readLinked, sourceFor } from './linkedDocs'
 import { loadConfig, prefs, saveConfig } from './config'
 import {
@@ -324,6 +325,8 @@ async function relocate(rel: string, op: (v: Vault) => Promise<string>, sender?:
   await moveInTreeOrder(v, rel, to)
   const changed = await updateLinks(v, index, before, rel, to)
   for (const p of await fixRelativeLinks(v, before, rel, to)) if (!changed.includes(p)) changed.push(p)
+  // A renamed milestone takes its tasks with it (their `milestone:` names it)
+  for (const p of await followMilestoneRename(v, rel, to).catch(() => [])) if (!changed.includes(p)) changed.push(p)
   await index.rebuild()
   notify(changed.map((path) => ({ event: 'change', path })))
   return to
@@ -651,6 +654,15 @@ function registerIpc() {
     return updateTask(requireVault(), rel, patch)
   })
   ipcMain.handle('tasks:archive', (_e, rels: string[], on: boolean) => archiveTasks(requireVault(), rels, on))
+  ipcMain.handle('milestones:list', (_e, project?: string) => listMilestones(requireVault(), project))
+  ipcMain.handle('milestones:create', async (_e, project: string, name: string, fields?: Partial<MilestoneFields>) => {
+    const rel = await createMilestone(requireVault(), project, name, fields)
+    await requireIndex().update(rel)
+    return rel
+  })
+  ipcMain.handle('milestones:update', (_e, rel: string, patch: Partial<MilestoneFields>) =>
+    updateMilestone(requireVault(), rel, patch)
+  )
   ipcMain.handle('boards:create', (_e, dir: string, name: string) => createBoard(requireVault(), dir, name))
   ipcMain.handle('projects:list', () => listProjects(requireVault()))
   ipcMain.handle('projects:order', (_e, slugs: string[]) => saveProjectOrder(requireVault(), slugs))

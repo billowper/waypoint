@@ -155,6 +155,27 @@ export interface TaskFields {
    * the board, Home, the project page and nudges until shown with the board's Archived chip.
    */
   archived: string
+  /** Name of the project's milestone this task belongs to (its file name in milestones/), or '' */
+  milestone: string
+}
+
+export const MILESTONE_STATUSES = ['planned', 'active', 'done'] as const
+export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number]
+export const MILESTONE_STATUS_LABEL: Record<MilestoneStatus, string> = { planned: 'Planned', active: 'Active', done: 'Done' }
+
+/** Editable milestone fields (frontmatter of projects/<slug>/milestones/<Name>.md) */
+export interface MilestoneFields {
+  /** Target date YYYY-MM-DD, or '' for "Someday" */
+  target: string
+  status: MilestoneStatus
+}
+
+export interface Milestone extends MilestoneFields {
+  /** Vault-relative path of the milestone note */
+  path: string
+  project: string
+  /** The file name without .md: what tasks put in their `milestone:` */
+  name: string
 }
 
 export interface Task extends TaskFields {
@@ -214,6 +235,7 @@ export type ViewRef =
   | { kind: 'project'; slug: string }
   | { kind: 'board'; slug: string }
   | { kind: 'gallery'; slug: string }
+  | { kind: 'roadmap'; slug: string }
   /** A page of a plugin (docs/plugins.md); `state` is the tab's own, saved with it */
   | { kind: 'plugin'; plugin: string; view: string; state?: unknown }
 
@@ -321,6 +343,11 @@ export interface Api {
   updateTask(rel: string, patch: Partial<TaskFields>): Promise<Task>
   /** Archive (on) or un-archive several tasks; returns how many changed */
   archiveTasks(rels: string[], on: boolean): Promise<number>
+  /** All milestones, or one project's (projects/<slug>/milestones/*.md) */
+  milestones(project?: string): Promise<Milestone[]>
+  /** Returns the new milestone's path */
+  createMilestone(project: string, name: string, fields?: Partial<MilestoneFields>): Promise<string>
+  updateMilestone(rel: string, patch: Partial<MilestoneFields>): Promise<Milestone>
   vaultSettings(): Promise<VaultSettings>
   saveVaultSettings(settings: VaultSettings): Promise<void>
   gitStatus(): Promise<GitStatus>

@@ -6,6 +6,7 @@ import Icon from './Icon'
 import { baseName } from '@shared/names'
 import { useStore } from '../store'
 import { noteMenu, showMenu, taskMenu } from '../menus'
+import { ProgressBar, formatTarget, overdue, progressOf, upcoming } from './Roadmap'
 import { ClaudeFeed, ClaudeProjectCard } from './ClaudeCode'
 import { pluginGlyph } from './pluginIcons'
 import PluginPanels from './PluginPanels'
@@ -30,7 +31,7 @@ const fail = (what: string) => (e: unknown) => alert(`${what}\n\n${(e as Error).
 
 export default function ProjectPage({ slug }: { slug: string }) {
   const prefs = useStore((st) => st.prefs)
-  const { projects, notes, tasks, boards, openFile, newNote, linkFile, refresh, openBoard, openGallery, createTask, openCanvas, createBoard, plugins, openPlugin } =
+  const { projects, notes, tasks, milestones, boards, openFile, newNote, linkFile, refresh, openBoard, openGallery, openRoadmap, createTask, openCanvas, createBoard, plugins, openPlugin } =
     useStore()
   // Views of the plugins linked to this project (plugin.json "scope": "project"): links under the header
   const projectLinks = pluginsFor(plugins, slug).flatMap((plugin) => projectViews(plugin).map((def) => ({ plugin, def })))
@@ -230,6 +231,38 @@ export default function ProjectPage({ slug }: { slug: string }) {
               </li>
             ))}
         </ul>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h2>Roadmap</h2>
+          <button className="btn small primary" onClick={(e) => openRoadmap(slug, { newTab: e.ctrlKey })}>
+            Open roadmap
+          </button>
+        </div>
+        {(() => {
+          const mine = milestones.filter((m) => m.project === slug)
+          const next = upcoming(mine).slice(0, 3)
+          if (!mine.length) return <p className="empty">No milestones yet. Open the roadmap to add one.</p>
+          if (!next.length) return <p className="empty">Every milestone is done.</p>
+          return (
+            <ul className="page-list">
+              {next.map((m) => (
+                <li key={m.path}>
+                  <button
+                    className="roadmap-line"
+                    onClick={(e) => openFile(m.path, { newTab: e.ctrlKey })}
+                    onContextMenu={(e) => showMenu(e, noteMenu(m.path))}
+                  >
+                    <span className="roadmap-line-name">{m.name}</span>
+                    <span className={`due ${overdue(m) ? 'overdue' : ''}`}>{formatTarget(m.target)}</span>
+                    <ProgressBar p={progressOf(m, tasks)} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        })()}
       </section>
 
       <section className="card">
