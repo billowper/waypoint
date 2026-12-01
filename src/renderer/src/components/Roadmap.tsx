@@ -89,7 +89,9 @@ function milestoneMenu(m: Milestone): MenuItem[] {
     ...MILESTONE_STATUSES.filter((st) => st !== m.status).map((st) => ({
       label: `Mark ${MILESTONE_STATUS_LABEL[st].toLowerCase()}`,
       run: () => s.updateMilestone(m.path, { status: st })
-    }))
+    })),
+    'separator',
+    { label: 'Delete', danger: true, run: () => s.remove(m.path) }
   ]
 }
 

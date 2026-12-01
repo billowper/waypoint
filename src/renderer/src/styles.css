@@ -3316,6 +3316,7 @@ img.item-icon {
 .menu-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 2000; /* above everything, including roadmap cards and drag ghosts */
 }
 
 .menu {

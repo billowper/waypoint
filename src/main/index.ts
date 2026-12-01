@@ -18,7 +18,7 @@ import {
 } from './projects'
 import { CLI_NOT_FOUND, claudeStatus, connectClaude, disconnectClaude, openInClaudeApp, openInClaudeTerminal, reposSetUp, taskPrompt, writeInstructions } from './claudeCode'
 import { archiveTasks, createTask, isTaskPath, listTasks, updateTask } from './tasks'
-import { createMilestone, followMilestoneRename, listMilestones, updateMilestone } from './milestones'
+import { createMilestone, followMilestoneRename, isMilestonePath, listMilestones, updateMilestone } from './milestones'
 import { VaultGit } from './git'
 import type { LinkedDoc, MilestoneFields, ProjectSettings, TaskFields, VaultSettings } from '@shared/types'
 import { createLinked, isInside, isMarkdownFile, linkTarget, nameFor, projectOfPath, readLinked, sourceFor } from './linkedDocs'
@@ -393,6 +393,7 @@ async function trashPath(rel: string, asker: BrowserWindow, except?: Electron.We
     message: `Move "${basename(abs)}" to the Recycle Bin?`,
     detail: [
       why,
+      isMilestonePath(rel) ? 'Its tasks stay, with no milestone.' : '',
       pages ? 'Its sub-pages go too.' : '',
       isDir ? 'The folder and everything in it can be restored from the Recycle Bin.' : 'You can restore it from the Recycle Bin.'
     ]
@@ -413,7 +414,9 @@ async function trashPath(rel: string, asker: BrowserWindow, except?: Electron.We
   updateRecent(v, (r) => (movedPath(r, rel, rel) ? null : r))
   await requireIndex().remove(rel)
   if (pages) await requireIndex().remove(pages)
-  notify([{ event: isDir ? 'unlinkDir' : 'unlink', path: rel }])
+  // A deleted milestone's tasks no longer name it
+  const cleared = await followMilestoneRename(v, rel, '').catch(() => [])
+  notify([{ event: isDir ? 'unlinkDir' : 'unlink', path: rel }, ...cleared.map((path) => ({ event: 'change' as const, path }))])
   return true
 }
 
